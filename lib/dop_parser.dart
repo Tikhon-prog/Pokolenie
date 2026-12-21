@@ -331,7 +331,7 @@ class DopParser {
     }
 
     final commonName = RegExp(
-      r'(?:^|[,/])\\s*CN\\s*=\\s*([^,/]+)',
+      r'(?:^|[,/])\s*CN\s*=\s*([^,/]+)',
       caseSensitive: false,
     ).firstMatch(subject)?.group(1)?.trim().toLowerCase();
 
