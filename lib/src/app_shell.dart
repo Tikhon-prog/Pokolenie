@@ -10,10 +10,10 @@ class _PokolenieAppState extends State<PokolenieApp>{
   @override void dispose(){studentProfileRevision.removeListener(_refreshProfileName);super.dispose();}
   Future<String> _profileName()async{try{final s=await const NavigatorStudentProvider().load();return s?.firstName.trim()??'';}catch(_){return '';}}
   Future<void> _refreshProfileName()async{final p=await SharedPreferences.getInstance();final saved=(p.getString('user_name')??'').trim();final v=saved.isNotEmpty?saved:await _profileName();if(mounted&&v!=userName)setState(()=>userName=v);}
-  Future<void> _load()async{final p=await SharedPreferences.getInstance();await SchoolScheduleCatalog.load();userName=(p.getString('user_name')??'').trim();if(userName.isEmpty)userName=await _profileName();final t=p.getString('theme');theme=AppThemeType.values.firstWhere((x)=>x.name==t,orElse:()=>AppThemeType.turquoise);if(mounted)setState(()=>ready=true);}
+  Future<void> _load()async{final p=await SharedPreferences.getInstance();await SchoolScheduleCatalog.load();userName=(p.getString('user_name')??'').trim();if(userName.isEmpty)userName=await _profileName();largeTextEnabled.value=p.getBool(largeTextKey)??false;final t=p.getString('theme');theme=AppThemeType.values.firstWhere((x)=>x.name==t,orElse:()=>AppThemeType.turquoise);if(mounted)setState(()=>ready=true);}
   Future<void> setName(String v)async{v=v.trim();if(v.isEmpty)return;final p=await SharedPreferences.getInstance();await p.setString('user_name',v);if(mounted)setState(()=>userName=v);}
   Future<void> setTheme(AppThemeType v)async{final p=await SharedPreferences.getInstance();await p.setString('theme',v.name);if(mounted)setState(()=>theme=v);}
-  @override Widget build(BuildContext context){if(!ready)return MaterialApp(debugShowCheckedModeBanner:false,scrollBehavior:const _PokolenieScrollBehavior(),home:Scaffold(body:Center(child:CircularProgressIndicator(color:AppPalette.gradient(theme).first))));return MaterialApp(debugShowCheckedModeBanner:false,title:'Поколение',scrollBehavior:const _PokolenieScrollBehavior(),theme:_theme(theme),home:AppShell(userName:userName,theme:theme,onThemeChanged:setTheme,onNameChanged:setName));}
+  @override Widget build(BuildContext context){if(!ready)return MaterialApp(debugShowCheckedModeBanner:false,scrollBehavior:const _PokolenieScrollBehavior(),home:Scaffold(body:Center(child:CircularProgressIndicator(color:AppPalette.gradient(theme).first))));return MaterialApp(debugShowCheckedModeBanner:false,title:'Поколение',scrollBehavior:const _PokolenieScrollBehavior(),theme:_theme(theme),builder:(context,child)=>ValueListenableBuilder<bool>(valueListenable:largeTextEnabled,child:child,builder:(context,large,child){final scaler=MediaQuery.textScalerOf(context);return MediaQuery(data:MediaQuery.of(context).copyWith(textScaler:large?scaler.clamp(minScaleFactor:1.15):scaler),child:child!);}),home:AppShell(userName:userName,theme:theme,onThemeChanged:setTheme,onNameChanged:setName));}
   ThemeData _theme(AppThemeType type) {
     final dark = type == AppThemeType.darkBlue;
     final seed = AppPalette.gradient(type).first;
@@ -511,9 +511,53 @@ class _AppShellState extends State<AppShell>{
           actionHandler: _handleLocalAiAction,
           onOpenMapLocation: _selectLocationFromAi,
           onOpenSchoolRoute: _openAiSchoolRoute,
+          onOpenSection: _openAiSection,
+          locations: [
+            for (final room in SchoolData.locations)
+              (id: room.id, title: SchoolData.isPlace(room) ? room.name : '${room.id} — ${room.name}'),
+          ],
         ),
       ),
     );
+  }
+
+  static const _sectionNames = <String, String>{
+    'home': 'Главная',
+    'map': 'Карта',
+    'schedule': 'Расписание',
+    'dop': 'ДОПы',
+    'settings': 'Настройки',
+    'announcements': 'Оповещения',
+    'notes': 'Мои заметки',
+    'polls': 'Голосования',
+    'features': 'Все функции',
+    'groups': 'Группы по предметам',
+  };
+
+  /// Закрывает чат и открывает раздел приложения.
+  Future<void> _openAiSection(String section) async {
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    const tabs = <String, int>{'home': 0, 'map': 1, 'schedule': 2, 'dop': 3, 'settings': 4};
+    final tab = tabs[section];
+    if (tab != null) {
+      go(tab);
+    } else if (section == 'announcements') {
+      await _openAnnouncements();
+    } else if (section == 'notes') {
+      await _openNotes();
+    } else if (section == 'polls') {
+      await _openPolls();
+    } else if (section == 'features') {
+      await _openAllFeatures();
+    } else if (section == 'groups') {
+      final prefs = await SharedPreferences.getInstance();
+      final className = prefs.getString('student_class_name') ?? '';
+      if (className.isEmpty || !mounted) return;
+      go(2);
+      await showStudentGroupSelection(context, className);
+      notifySchoolLocalDataChanged();
+    }
   }
 
   int? _dayNumber(Object? raw) {
@@ -560,6 +604,93 @@ class _AppShellState extends State<AppShell>{
     }
 
     switch (action) {
+      case 'open_section':
+        final section = arg('section');
+        final name = _sectionNames[section];
+        if (name == null) return 'Такого раздела нет.';
+        if (section == 'groups') {
+          final prefs = await SharedPreferences.getInstance();
+          if ((prefs.getString('student_class_name') ?? '').isEmpty) {
+            return 'Сначала выбери класс: напиши «мой класс 8Е».';
+          }
+        }
+        return '__OPEN_SECTION__:$section';
+
+      case 'set_theme':
+        final theme = AppThemeType.values.where((t) => t.name == arg('theme'));
+        if (theme.isEmpty) return 'Такой темы нет.';
+        widget.onThemeChanged(theme.first);
+        return 'Тема изменена: ${AppPalette.name(theme.first)}.';
+
+      case 'set_name':
+        final name = arg('name');
+        if (name.isEmpty) return 'Напиши имя: «меня зовут Саша».';
+        widget.onNameChanged(name);
+        return 'Теперь я зову тебя $name.';
+
+      case 'set_class':
+        await SchoolScheduleCatalog.load();
+        final prefs = await SharedPreferences.getInstance();
+        try {
+          final account = jsonDecode(prefs.getString('school_user_v1') ?? '');
+          if (account is Map && account['role'] == 'student' &&
+              '${account['class_id'] ?? ''}'.trim().isNotEmpty) {
+            return 'Класс приходит из школьной учётной записи. Изменить его может администратор.';
+          }
+        } catch (_) {
+          // Школьного входа нет.
+        }
+        final wanted = arg('class').toUpperCase();
+        final classes = [
+          for (final grade in SchoolScheduleCatalog.grades())
+            ...SchoolScheduleCatalog.classesForGrade(grade),
+        ];
+        final found = classes.where((c) => c.toUpperCase().replaceAll(' ', '') == wanted);
+        if (found.isEmpty) return 'Класса $wanted нет в расписании. Есть: ${classes.join(', ')}.';
+        await prefs.setString('student_class_name', found.first);
+        await prefs.setString('student_class_id', found.first);
+        notifySchoolLocalDataChanged();
+        return 'Выбран класс ${found.first}. Проверь группы: «открой группы».';
+
+      case 'set_bell_notification':
+        final service = LocalNotificationService();
+        if (!service.supportsBellCountdown) {
+          return 'Постоянный таймер работает только на Android.';
+        }
+        final enabled = args['enabled'] == true;
+        var note = 'Таймер до перемены выключен.';
+        if (enabled) {
+          final exact = await service.requestBellPermissions();
+          if (exact == null) return 'Уведомления запрещены. Разреши их в настройках телефона.';
+          note = exact
+              ? 'Таймер до перемены включён. Он виден в шторке во время уроков.'
+              : 'Таймер включён. Разреши «Будильники и напоминания», иначе он может опаздывать.';
+        }
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(LocalNotificationService.bellEnabledKey, enabled);
+        notifySchoolLocalDataChanged();
+        return note;
+
+      case 'bell_countdown':
+        final lessons = await _loadTodayLessons();
+        if (lessons == null) return 'Сначала выбери класс: напиши «мой класс 8Е».';
+        final now = DateTime.now();
+        return SchoolBellCountdown.describe(
+              selectedDay: now.weekday,
+              now: now,
+              lessons: [for (final l in lessons) (time: l.time, subject: l.subject)],
+            ) ??
+            'Сегодня уроков нет.';
+
+      case 'list_favorites':
+        final prefs = await SharedPreferences.getInstance();
+        final rooms = [
+          for (final id in prefs.getStringList('pokolenie_favorite_locations_v1') ?? const <String>[])
+            if (SchoolData.tryRoom(id) != null) SchoolData.tryRoom(id)!,
+        ];
+        if (rooms.isEmpty) return 'Избранное пустое. Напиши «добавь 317 в избранное».';
+        return 'Избранное:\n${rooms.map((r) => '• ${SchoolData.title(r)}, этаж ${r.floor}').join('\n')}';
+
       case 'get_school_context':
         final question = arg('question');
         return _loadLocalAiSchoolContext(question.isEmpty ? 'неделя' : question);
@@ -779,8 +910,10 @@ class _AppShellState extends State<AppShell>{
         return 'Для предмета «$actualSubject» выбрана группа №$group.';
 
       case 'set_route_start':
-        final floor = integer('floor');
         final locationId = arg('location_id');
+        // Этаж можно не называть: он известен по точке.
+        final floor = integer('floor') ??
+            (locationId.isEmpty ? 1 : SchoolData.tryRoom(locationId)?.floor);
         if (floor == null || floor < 1 || floor > 3) {
           return 'Этаж должен быть 1, 2 или 3.';
         }
@@ -855,7 +988,7 @@ class _AppShellState extends State<AppShell>{
       MapPage(initialRoom: selectedRoom, onMenu: menu),
       SchedulePage(onMenu: menu, onNotes: _openNotes),
       SupplementsPage(onMenu: menu),
-      SettingsPage(theme: widget.theme, userName: widget.userName, onThemeChanged: widget.onThemeChanged, onNameChanged: widget.onNameChanged, onMenu: menu),
+      SettingsPage(onDops: () => go(3), onAiChat: _openAiChat, theme: widget.theme, userName: widget.userName, onThemeChanged: widget.onThemeChanged, onNameChanged: widget.onNameChanged, onMenu: menu),
     ];
     const destinations = <NavigationDestination>[
       NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home_rounded), label: 'Главная'),

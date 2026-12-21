@@ -102,6 +102,11 @@ class AiChatStore {
     await _write([chat, ...chats]);
   }
 
+  static Future<void> clear() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_key(prefs));
+  }
+
   static Future<void> delete(String id) async {
     final chats = await load()
       ..removeWhere((chat) => chat.id == id);

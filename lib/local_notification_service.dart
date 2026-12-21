@@ -5,6 +5,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
+import 'bell_plan.dart';
 import 'schedule_time.dart';
 
 /// Вид входящего школьного уведомления: определяет цвет, канал и подпись.
@@ -69,6 +70,16 @@ class LocalNotificationService {
   static const String tasksChannelName = 'Домашние задания';
   static const String tasksChannelDescription = 'Напоминания о сроках домашних заданий, контрольных и проектов';
   static const String _taskNotificationIdsKey = 'pokolenie_student_task_notification_ids_v1';
+
+  // Постоянное уведомление «сколько до перемены» (только Android).
+  static const bellEnabledKey = 'bell_countdown_enabled';
+  static const lessonRemindersKey = 'lesson_reminders_enabled';
+  static const bellChannelId = 'pokolenie_bell_countdown';
+  static const String bellChannelName = 'Таймер до перемены';
+  static const String bellChannelDescription = 'Сколько времени осталось до звонка';
+  static const _bellFirstId = 1900000000;
+  static const _bellIdCount = 200;
+  Future<void> _bellQueue = Future<void>.value();
 
   Future<void>? _initFuture;
 
@@ -175,6 +186,101 @@ class LocalNotificationService {
   }
 
   Future<void> cancelAll() => plugin.cancelAll();
+
+  bool get supportsBellCountdown =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  AndroidFlutterLocalNotificationsPlugin? get _android => plugin
+      .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+
+  /// Просит разрешения для таймера. Возвращает null, если уведомления
+  /// запрещены, false — если нет разрешения на точные будильники.
+  Future<bool?> requestBellPermissions() async {
+    await initialize();
+    final android = _android;
+    if (await android?.requestNotificationsPermission() == false) return null;
+    if (await android?.canScheduleExactNotifications() == false) {
+      await android?.requestExactAlarmsPermission();
+    }
+    return await android?.canScheduleExactNotifications() ?? false;
+  }
+
+  /// Пересчитывает таймер. Вызовы идут по очереди и не мешают друг другу.
+  Future<void> refreshBellCountdown(
+    List<({int day, String time, String subject, String room})> lessons,
+  ) {
+    return _bellQueue = _bellQueue
+        .then((_) => _refreshBell(lessons))
+        .catchError((Object error) {
+      debugPrint('bell countdown: ${error.runtimeType}');
+    });
+  }
+
+  Future<void> _refreshBell(
+    List<({int day, String time, String subject, String room})> lessons,
+  ) async {
+    if (!supportsBellCountdown) return;
+    await initialize(requestPermissions: false);
+    final android = _android;
+    bool isBell(int? id) =>
+        id != null && id >= _bellFirstId && id < _bellFirstId + _bellIdCount;
+    for (final pending in await plugin.pendingNotificationRequests()) {
+      if (isBell(pending.id)) await plugin.cancel(pending.id);
+    }
+    for (final active in await android?.getActiveNotifications() ?? const <ActiveNotification>[]) {
+      if (isBell(active.id)) await plugin.cancel(active.id!);
+    }
+    final prefs = await SharedPreferences.getInstance();
+    if (!(prefs.getBool(bellEnabledKey) ?? false)) return;
+
+    final exact = await android?.canScheduleExactNotifications() ?? false;
+    final now = tz.TZDateTime.now(tz.local);
+    final wallNow = DateTime(now.year, now.month, now.day, now.hour, now.minute, now.second);
+    tz.TZDateTime school(DateTime value) => tz.TZDateTime(
+        tz.local, value.year, value.month, value.day, value.hour, value.minute);
+    var id = _bellFirstId;
+    for (final slot in planBellSlots(lessons: lessons, now: wallNow, maxSlots: _bellIdCount)) {
+      final from = school(slot.from);
+      final to = school(slot.to);
+      final started = !from.isAfter(now);
+      if (!to.isAfter(now)) continue;
+      final details = NotificationDetails(
+        android: AndroidNotificationDetails(
+          bellChannelId,
+          bellChannelName,
+          channelDescription: bellChannelDescription,
+          importance: Importance.low,
+          priority: Priority.low,
+          ongoing: true,
+          autoCancel: false,
+          onlyAlertOnce: true,
+          playSound: false,
+          enableVibration: false,
+          category: AndroidNotificationCategory.status,
+          visibility: NotificationVisibility.public,
+          when: to.millisecondsSinceEpoch,
+          usesChronometer: true,
+          chronometerCountDown: true,
+          // Уведомление исчезает само, когда отрезок заканчивается.
+          timeoutAfter: to.difference(started ? now : from).inMilliseconds,
+        ),
+      );
+      if (started) {
+        await plugin.show(id++, slot.title, slot.body, details);
+      } else {
+        await plugin.zonedSchedule(
+          id++,
+          slot.title,
+          slot.body,
+          from,
+          details,
+          androidScheduleMode: exact
+              ? AndroidScheduleMode.exactAllowWhileIdle
+              : AndroidScheduleMode.inexactAllowWhileIdle,
+        );
+      }
+    }
+  }
 
   Future<void> cancelDopReminders() async {
     // OS-scheduled reminders survive process restarts; initialize the plugin
@@ -481,6 +587,8 @@ class LocalNotificationService {
     await initialize();
     // Leave DOP reminders and other notification types intact.
     await _cancelNotificationRange(1000, 1999);
+    final prefs = await SharedPreferences.getInstance();
+    if (!(prefs.getBool(lessonRemindersKey) ?? true)) return;
 
     final now = tz.TZDateTime.now(tz.local);
     var notificationId = 1000;

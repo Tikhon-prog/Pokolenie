@@ -34,7 +34,10 @@ class _SchedulePageState extends State<SchedulePage> with WidgetsBindingObserver
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _appResumed = state == AppLifecycleState.resumed;
-    if (_appResumed) _now = DateTime.now();
+    if (_appResumed) {
+      _now = DateTime.now();
+      if (!loading) unawaited(_refreshBell());
+    }
     _syncClockTimer();
   }
 
@@ -75,6 +78,11 @@ class _SchedulePageState extends State<SchedulePage> with WidgetsBindingObserver
     now: _now,
     lessons: dayEntries.map((entry) => (time: entry.time, subject: entry.subject)).toList(),
   );
+  Future<void> _refreshBell() => LocalNotificationService().refreshBellCountdown(
+        entries
+            .map((e) => (day: e.day, time: e.time, subject: e.subject, room: e.room))
+            .toList(),
+      );
   Future<void> _load() async {
     final p = await SharedPreferences.getInstance();
     await SchoolScheduleCatalog.load();
@@ -124,6 +132,7 @@ class _SchedulePageState extends State<SchedulePage> with WidgetsBindingObserver
     }
 
     if (mounted) setState(() => loading = false);
+    await _refreshBell();
     try {
       await LocalNotificationService().scheduleUpcomingLessons(
         entries: entries

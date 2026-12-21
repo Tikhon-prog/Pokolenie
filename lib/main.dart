@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'local_ai_chat_page.dart';
+import 'local_ai_chat_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'bell_countdown.dart';
 import 'schedule_time.dart';
@@ -87,6 +88,10 @@ final ValueNotifier<int> schoolLocalDataRevision = ValueNotifier<int>(0);
 void notifySchoolLocalDataChanged() {
   schoolLocalDataRevision.value++;
 }
+
+/// Крупный текст во всём приложении (настройка «Крупный текст»).
+final ValueNotifier<bool> largeTextEnabled = ValueNotifier<bool>(false);
+const largeTextKey = 'large_text_enabled';
 
 /// Меняется, когда ученик сохраняет профиль ДОП (имя, класс): по нему
 /// приложение подхватывает имя для приветствия и настроек.

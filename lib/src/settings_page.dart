@@ -6,7 +6,9 @@ class SettingsPage extends StatelessWidget {
   final ValueChanged<AppThemeType> onThemeChanged;
   final ValueChanged<String> onNameChanged;
   final VoidCallback onMenu;
-  const SettingsPage({super.key, required this.theme, required this.userName, required this.onThemeChanged, required this.onNameChanged, required this.onMenu});
+  final VoidCallback? onDops;
+  final VoidCallback? onAiChat;
+  const SettingsPage({super.key, required this.theme, required this.userName, required this.onThemeChanged, required this.onNameChanged, required this.onMenu, this.onDops, this.onAiChat});
 
   Future<void> _openAdmin(BuildContext context) async {
     final account = await showDialog<AdminAccount>(context: context, builder: (_) => const AdminLoginDialog());
@@ -169,23 +171,19 @@ class SettingsPage extends StatelessWidget {
     }
   }
 
-  @override Widget build(BuildContext context) {
-    final c = Theme.of(context).colorScheme;
-    return Scaffold(appBar: AppBar(leading: IconButton(onPressed: onMenu, tooltip: 'Меню', icon: const Icon(Icons.menu_rounded)), title: const Text('Настройки', style: TextStyle(fontWeight: FontWeight.w900))), body: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 900), child: ListView(padding: const EdgeInsets.fromLTRB(18, 8, 18, 30), children: [
-      const Text('Профиль', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)), const SizedBox(height: 8),
-      Card(child: ListTile(leading: Icon(Icons.person_rounded, color: c.primary), title: const Text('Имя'), subtitle: Text(userName.isEmpty ? 'Не задано — подставится из профиля ДОП' : userName), trailing: const Icon(Icons.edit_rounded), onTap: () => _editName(context))),
-      Card(child: ListTile(leading: Icon(Icons.school_rounded, color: c.primary), title: const Text('Мой класс'), subtitle: const Text('Класс используется как источник базового расписания'), trailing: const Icon(Icons.edit_rounded), onTap: () => _editClass(context))),
-      Card(child: ListTile(leading: Icon(Icons.groups_rounded, color: c.primary), title: const Text('Группы по предметам'), subtitle: const Text('Например: английский — 1, математика — 2'), trailing: const Icon(Icons.tune_rounded), onTap: () async { final p = await SharedPreferences.getInstance(); final cls = p.getString('student_class_name') ?? ''; if (cls.isNotEmpty && context.mounted) { await showStudentGroupSelection(context, cls); notifySchoolLocalDataChanged(); } })),
-      const SizedBox(height: 18), const Text('Оформление', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)), const SizedBox(height: 8),
-      Card(child: ListTile(leading: Icon(Icons.palette_rounded, color: c.primary), title: const Text('Цветовая тема'), subtitle: Text(AppPalette.name(theme)), trailing: const Icon(Icons.chevron_right_rounded), onTap: () => _pickTheme(context))),
-      const SizedBox(height: 18), const Text('Для сотрудников', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)), const SizedBox(height: 8),
-      Card(child: ListTile(leading: Icon(Icons.verified_user_rounded, color: c.primary), title: const Text('Школьная учётная запись'), subtitle: const Text('Безопасный вход через школьный SSO и регистрация уведомлений'), trailing: const Icon(Icons.chevron_right_rounded), onTap: () => _schoolAccount(context))),
-      Card(child: ListTile(leading: Icon(Icons.admin_panel_settings_rounded, color: c.primary), title: const Text('Кабинет школы'), subtitle: const Text('Сотрудникам — управление по роли; ученикам — школьные оповещения'), trailing: const Icon(Icons.chevron_right_rounded), onTap: () => _openSchoolCabinet(context))),
-      Card(child: ListTile(leading: Icon(Icons.cloud_sync_rounded, color: c.primary), title: const Text('Настройки подключения'), subtitle: const Text('Адрес API, включение онлайн-режима и проверка соединения'), trailing: const Icon(Icons.chevron_right_rounded), onTap: () => _openAdmin(context))),
-      const SizedBox(height: 18), const Text('Приложение', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)), const SizedBox(height: 8),
-      Card(child: Column(children: [ListTile(leading: Icon(Icons.info_outline_rounded, color: c.primary), title: const Text('О приложении'), subtitle: const Text('Приложение школы «Поколение»'), onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const AboutPage()))), const Divider(height: 1), ListTile(leading: Icon(Icons.restore_rounded, color: c.primary), title: const Text('Сбросить тему'), onTap: () => onThemeChanged(AppThemeType.turquoise))])),
-    ]))));
-  }
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+          leading: IconButton(onPressed: onMenu, tooltip: 'Меню', icon: const Icon(Icons.menu_rounded)),
+          title: const Text('Настройки', style: TextStyle(fontWeight: FontWeight.w900)),
+        ),
+        body: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 900),
+            child: _SettingsBody(page: this),
+          ),
+        ),
+      );
 
   Future<void> _editName(BuildContext context) async {
     final result = await showDialog<String>(context: context, builder: (_) => _EditValueDialog(title: 'Изменить имя', label: 'Имя', hint: 'Как к тебе обращаться?', initialValue: userName));
@@ -193,6 +191,306 @@ class SettingsPage extends StatelessWidget {
     onNameChanged(result);
   }
   void _pickTheme(BuildContext context) => showModalBottomSheet<void>(context: context, showDragHandle: true, builder: (sheetContext) => SafeArea(child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(18, 4, 18, 28), children: [const Text('Цветовая тема', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900)), const SizedBox(height: 12), _ThemeTile(title: 'Жёлтая', description: 'Жёлтый → бежевый', colors: AppPalette.yellow, selected: theme == AppThemeType.yellow, onTap: () { onThemeChanged(AppThemeType.yellow); Navigator.pop(sheetContext); }), _ThemeTile(title: 'Бирюзовая', description: 'Насыщенный бирюзовый → светло-зелёный', colors: AppPalette.turquoise, selected: theme == AppThemeType.turquoise, onTap: () { onThemeChanged(AppThemeType.turquoise); Navigator.pop(sheetContext); }), _ThemeTile(title: 'Тёмно-синяя', description: 'Тёмно-синий → синий', colors: AppPalette.darkBlue, selected: theme == AppThemeType.darkBlue, onTap: () { onThemeChanged(AppThemeType.darkBlue); Navigator.pop(sheetContext); }), _ThemeTile(title: 'Фиолетовая', description: 'Фиолетовый → сиреневый', colors: AppPalette.violet, selected: theme == AppThemeType.violet, onTap: () { onThemeChanged(AppThemeType.violet); Navigator.pop(sheetContext); }), _ThemeTile(title: 'Коралловая', description: 'Коралловый → тёплый персиковый', colors: AppPalette.coral, selected: theme == AppThemeType.coral, onTap: () { onThemeChanged(AppThemeType.coral); Navigator.pop(sheetContext); }), _ThemeTile(title: 'Зелёная', description: 'Изумрудный → мятный', colors: AppPalette.green, selected: theme == AppThemeType.green, onTap: () { onThemeChanged(AppThemeType.green); Navigator.pop(sheetContext); })])));
+}
+
+class _SettingsEntry {
+  const _SettingsEntry(this.section, this.icon, this.title, this.subtitle, this.keywords,
+      {this.onTap, this.value, this.onChanged});
+  final String section;
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  /// Слова, по которым человек может искать этот пункт.
+  final String keywords;
+  final VoidCallback? onTap;
+  final bool? value;
+  final ValueChanged<bool>? onChanged;
+}
+
+class _SettingsBody extends StatefulWidget {
+  const _SettingsBody({required this.page});
+  final SettingsPage page;
+  @override
+  State<_SettingsBody> createState() => _SettingsBodyState();
+}
+
+class _SettingsBodyState extends State<_SettingsBody> {
+  final _search = TextEditingController();
+  String _query = '';
+  bool _reminders = true;
+  bool _bell = false;
+
+  @override
+  void initState() {
+    super.initState();
+    schoolLocalDataRevision.addListener(_loadSwitches);
+    _loadSwitches();
+  }
+
+  @override
+  void dispose() {
+    schoolLocalDataRevision.removeListener(_loadSwitches);
+    _search.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSwitches() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _reminders = prefs.getBool(LocalNotificationService.lessonRemindersKey) ?? true;
+      _bell = prefs.getBool(LocalNotificationService.bellEnabledKey) ?? false;
+    });
+  }
+
+  void _notice(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<bool> _confirm(String title, String action) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(title),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Отмена')),
+            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(action)),
+          ],
+        ),
+      ) ??
+      false;
+
+  void _info(String title, String text) => showDialog<void>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(title),
+          content: SingleChildScrollView(child: Text(text)),
+          actions: [TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Понятно'))],
+        ),
+      );
+
+  Future<void> _setReminders(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(LocalNotificationService.lessonRemindersKey, value);
+    notifySchoolLocalDataChanged();
+  }
+
+  Future<void> _setBell(bool value) async {
+    final service = LocalNotificationService();
+    if (value) {
+      final exact = await service.requestBellPermissions();
+      if (exact == null) {
+        _notice('Уведомления запрещены. Разреши их в настройках телефона.');
+        return;
+      }
+      if (!exact) _notice('Разреши «Будильники и напоминания», иначе таймер может опаздывать.');
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(LocalNotificationService.bellEnabledKey, value);
+    notifySchoolLocalDataChanged();
+  }
+
+  Future<void> _setLargeText(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(largeTextKey, value);
+    largeTextEnabled.value = value;
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _testNotification() async {
+    try {
+      await LocalNotificationService().showIncomingNotification(
+        title: 'Проверка',
+        body: 'Уведомления работают. Нажми, чтобы убрать.',
+        scope: NotificationScope.personal,
+      );
+      _notice('Уведомление отправлено.');
+    } catch (error) {
+      _notice('Не удалось показать уведомление.');
+    }
+  }
+
+  Future<void> _groups() async {
+    final prefs = await SharedPreferences.getInstance();
+    final className = prefs.getString('student_class_name') ?? '';
+    if (className.isEmpty) {
+      _notice('Сначала выбери класс.');
+      return;
+    }
+    if (!mounted) return;
+    await showStudentGroupSelection(context, className);
+    notifySchoolLocalDataChanged();
+  }
+
+  Future<void> _routeStart() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString('map_start_location');
+    if (!mounted) return;
+    final choice = await showDialog<_StartChoice>(
+      context: context,
+      builder: (_) => _StartDialog(
+        floor: prefs.getInt('map_start_floor') ?? 1,
+        id: saved != null && SchoolData.tryRoom(saved) != null ? saved : null,
+      ),
+    );
+    if (choice == null) return;
+    await prefs.setInt('map_start_floor', choice.floor);
+    if (choice.id == null) {
+      await prefs.remove('map_start_location');
+    } else {
+      await prefs.setString('map_start_location', choice.id!);
+    }
+    notifySchoolLocalDataChanged();
+    _notice('Точка старта сохранена.');
+  }
+
+  Future<void> _clearFavorites() async {
+    if (!await _confirm('Очистить избранные кабинеты?', 'Очистить')) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove('pokolenie_favorite_locations_v1');
+    notifySchoolLocalDataChanged();
+    _notice('Избранное очищено.');
+  }
+
+  Future<void> _clearChats() async {
+    if (!await _confirm('Удалить все чаты с помощником?', 'Удалить')) return;
+    await AiChatStore.clear();
+    _notice('Чаты удалены.');
+  }
+
+  List<_SettingsEntry> _entries() {
+    final page = widget.page;
+    return [
+      _SettingsEntry('Профиль', Icons.person_rounded, 'Имя',
+          page.userName.isEmpty ? 'Не задано — подставится из профиля ДОП' : page.userName,
+          'как меня зовут изменить', onTap: () => page._editName(context)),
+      _SettingsEntry('Профиль', Icons.school_rounded, 'Мой класс', 'От класса зависит расписание',
+          'параллель сменить расписание', onTap: () => page._editClass(context)),
+      _SettingsEntry('Профиль', Icons.groups_rounded, 'Группы по предметам',
+          'Например: английский — 1, математика — 2', 'подгруппа английский', onTap: _groups),
+      _SettingsEntry('Уведомления', Icons.notifications_active_rounded, 'Напоминать до урока',
+          'За 5 минут до начала урока', 'уведомления звонок выключить',
+          value: _reminders, onChanged: _setReminders),
+      if (LocalNotificationService().supportsBellCountdown)
+        _SettingsEntry('Уведомления', Icons.timer_rounded, 'Таймер до перемены',
+            'Постоянное уведомление: сколько осталось до звонка', 'шторка отсчет звонок перемена',
+            value: _bell, onChanged: _setBell),
+      if (page.onDops != null)
+        _SettingsEntry('Уведомления', Icons.auto_awesome_rounded, 'Напоминания о ДОПах',
+            'Включаются в разделе «ДОПы»', 'кружки секции уведомления', onTap: page.onDops),
+      _SettingsEntry('Уведомления', Icons.notification_add_rounded, 'Проверить уведомления',
+          'Отправить пробное уведомление', 'не приходят тест звук', onTap: _testNotification),
+      _SettingsEntry('Оформление', Icons.palette_rounded, 'Цветовая тема', AppPalette.name(page.theme),
+          'темная тема цвет ночной режим фон', onTap: () => page._pickTheme(context)),
+      _SettingsEntry('Оформление', Icons.format_size_rounded, 'Крупный текст',
+          'Увеличить буквы во всём приложении', 'шрифт размер мелко плохо видно зрение',
+          value: largeTextEnabled.value, onChanged: _setLargeText),
+      _SettingsEntry('Оформление', Icons.restore_rounded, 'Сбросить тему', 'Вернуть бирюзовую',
+          'по умолчанию цвет', onTap: () => page.onThemeChanged(AppThemeType.turquoise)),
+      _SettingsEntry('Карта', Icons.my_location_rounded, 'Откуда строить маршрут',
+          'Главный вход или твой кабинет', 'точка старта начало навигация', onTap: _routeStart),
+      _SettingsEntry('Карта', Icons.star_outline_rounded, 'Очистить избранное',
+          'Удалить сохранённые кабинеты', 'избранные места сброс', onTap: _clearFavorites),
+      _SettingsEntry('Мои данные', Icons.delete_sweep_rounded, 'Удалить чаты помощника',
+          'История разговоров на этом устройстве', 'ии нейросеть очистить память', onTap: _clearChats),
+      _SettingsEntry('Мои данные', Icons.lock_outline_rounded, 'Где хранятся мои данные',
+          'Конфиденциальность', 'приватность безопасность интернет', onTap: () => _info(
+              'Мои данные',
+              'Имя, класс, группы, заметки, избранное и чаты с помощником хранятся на этом устройстве. '
+              'Помощник не отправляет вопросы в интернет.\n\n'
+              'Если ты вошёл в школьную учётную запись, приложение получает расписание, ДОПы и объявления с сервера школы.')),
+      _SettingsEntry('Помощь', Icons.help_outline_rounded, 'Как пользоваться',
+          'Маршрут, расписание, таймер', 'инструкция вопросы faq помощь не работает', onTap: () => _info(
+              'Как пользоваться',
+              'Маршрут: открой «Карта», нажми «Откуда идём?», потом выбери кабинет.\n\n'
+              'Расписание: выбери класс и группы в настройках.\n\n'
+              'Таймер до перемены: включи его в настройках (только Android).\n\n'
+              'Помощник: напиши «что ты умеешь». Скрепка прикрепляет файл, кнопка со стрелками строит маршрут.')),
+      if (page.onAiChat != null)
+        _SettingsEntry('Помощь', Icons.smart_toy_rounded, 'ИИ-помощник', 'Спросить вместо поиска по меню',
+            'нейросеть чат вопрос', onTap: page.onAiChat),
+      _SettingsEntry('Помощь', Icons.info_outline_rounded, 'О приложении', 'Приложение школы «Поколение»',
+          'версия информация', onTap: () => Navigator.of(context)
+              .push(MaterialPageRoute<void>(builder: (_) => const AboutPage()))),
+      _SettingsEntry('Для сотрудников', Icons.verified_user_rounded, 'Школьная учётная запись',
+          'Вход через школьный SSO', 'войти выйти аккаунт пароль логин',
+          onTap: () => page._schoolAccount(context)),
+      _SettingsEntry('Для сотрудников', Icons.admin_panel_settings_rounded, 'Кабинет школы',
+          'Сотрудникам — управление; ученикам — оповещения', 'учитель администратор объявления',
+          onTap: () => page._openSchoolCabinet(context)),
+      _SettingsEntry('Для сотрудников', Icons.cloud_sync_rounded, 'Настройки подключения',
+          'Адрес API и проверка соединения', 'сервер интернет синхронизация',
+          onTap: () => page._openAdmin(context)),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.primary;
+    final query = _query.trim().toLowerCase().replaceAll('ё', 'е');
+    final found = _entries()
+        .where((e) => '${e.section} ${e.title} ${e.subtitle} ${e.keywords}'
+            .toLowerCase()
+            .replaceAll('ё', 'е')
+            .contains(query))
+        .toList();
+    final children = <Widget>[
+      TextField(
+        controller: _search,
+        onChanged: (value) => setState(() => _query = value),
+        decoration: InputDecoration(
+          hintText: 'Поиск в настройках',
+          prefixIcon: const Icon(Icons.search_rounded),
+          suffixIcon: _query.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: 'Очистить',
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () {
+                    _search.clear();
+                    setState(() => _query = '');
+                  },
+                ),
+        ),
+      ),
+    ];
+    String? section;
+    for (final entry in found) {
+      if (entry.section != section) {
+        section = entry.section;
+        children.add(Padding(
+          padding: const EdgeInsets.only(top: 18, bottom: 8),
+          child: Text(entry.section, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900)),
+        ));
+      }
+      final icon = Icon(entry.icon, color: color);
+      children.add(Card(
+        child: entry.value == null
+            ? ListTile(
+                leading: icon,
+                title: Text(entry.title),
+                subtitle: Text(entry.subtitle),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: entry.onTap,
+              )
+            : SwitchListTile(
+                secondary: icon,
+                title: Text(entry.title),
+                subtitle: Text(entry.subtitle),
+                value: entry.value!,
+                onChanged: entry.onChanged,
+              ),
+      ));
+    }
+    if (found.isEmpty) {
+      children.add(const Padding(
+        padding: EdgeInsets.all(24),
+        child: Text('Ничего не найдено. Попробуй другое слово.', textAlign: TextAlign.center),
+      ));
+    }
+    return ListView(padding: const EdgeInsets.fromLTRB(18, 8, 18, 30), children: children);
+  }
 }
 
 class _EditValueDialog extends StatefulWidget {
