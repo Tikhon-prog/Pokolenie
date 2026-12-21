@@ -311,6 +311,33 @@ class DopParser {
       uri.port == baseUri.port &&
       uri.userInfo.isEmpty;
 
+  /// Allows the expired intranet certificate in Release as well as Debug,
+  /// but only for this exact host and only when its subject CN matches.
+  /// All other certificate failures and all other hosts remain rejected.
+  static bool acceptsExpiredIntranetCertificate({
+    required String host,
+    required int port,
+    required String subject,
+    required DateTime startValidity,
+    required DateTime endValidity,
+    DateTime? now,
+  }) {
+    final currentTime = now ?? DateTime.now();
+    if (host.toLowerCase() != baseUri.host ||
+        port != baseUri.port ||
+        startValidity.isAfter(currentTime) ||
+        !endValidity.isBefore(currentTime)) {
+      return false;
+    }
+
+    final commonName = RegExp(
+      r'(?:^|[,/])\\s*CN\\s*=\\s*([^,/]+)',
+      caseSensitive: false,
+    ).firstMatch(subject)?.group(1)?.trim().toLowerCase();
+
+    return commonName == baseUri.host;
+  }
+
   final NavigatorStudentProvider studentProvider;
 
   const DopParser({
@@ -1304,6 +1331,20 @@ class DopCatalogSession {
 class _DopSession {
   final HttpClient _client = HttpClient();
   final Map<String, String> _cookies = {};
+
+  _DopSession() {
+    // The school intranet currently serves an expired TLS certificate.
+    // Keep this exception local to the DOP client and exact intranet host.
+    // It is intentionally active in Release builds too.
+    _client.badCertificateCallback = (certificate, host, port) =>
+        DopParser.acceptsExpiredIntranetCertificate(
+          host: host,
+          port: port,
+          subject: certificate.subject,
+          startValidity: certificate.startValidity,
+          endValidity: certificate.endValidity,
+        );
+  }
 
   Future<_DopResponse> get(Uri uri) =>
       _request('GET', uri);
