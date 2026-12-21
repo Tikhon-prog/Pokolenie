@@ -249,6 +249,13 @@ class _AppShellState extends State<AppShell>{
       ));
     }
 
+    final wantsDops = query.contains('доп') ||
+        query.contains('круж') ||
+        query.contains('секц');
+    // Вопрос только про ДОПы: уроки не добавлять, чтобы ответ был коротким.
+    final dopsOnly = wantsDops &&
+        !query.contains('расписан') &&
+        !query.contains('урок');
     final wantsWeek = query.contains('недел') ||
         query.contains('все уроки') ||
         query.contains('всё расписание');
@@ -280,7 +287,9 @@ class _AppShellState extends State<AppShell>{
       'Запрошенные даты: ${orderedDates.map(dateLabel).join(', ')}.',
     ];
 
-    if (className.isNotEmpty) {
+    if (dopsOnly) {
+      // Уроки не нужны.
+    } else if (className.isNotEmpty) {
       contextLines.add('Выбранный класс ученика: $className.');
 
       final groups = <String, int>{
@@ -352,44 +361,59 @@ class _AppShellState extends State<AppShell>{
       } catch (error) { debugPrint('app_shell: ${error.runtimeType}'); }
     }
 
-    final rawSupplements = prefs.getString(
-      studentProfilePreferenceKey('supplements_local', userId: schoolUserId),
-    );
-    if (rawSupplements != null) {
+    // ДОПы: записи на устройстве и кэш школьного сервера, без повторов.
+    final supplements = <String, Map<String, dynamic>>{};
+    var readFailed = false;
+    for (final raw in [
+      prefs.getString(
+        studentProfilePreferenceKey('supplements_local', userId: schoolUserId),
+      ),
+      if (schoolUserId.isNotEmpty)
+        prefs.getString('school_supplements_cache_v1_$schoolUserId'),
+    ]) {
+      if (raw == null) continue;
       try {
-        final rows = jsonDecode(rawSupplements);
-        if (rows is List) {
-          final lines = <String>[];
-          for (final raw in rows.whereType<Map>()) {
-            final item = Map<String, dynamic>.from(raw);
-            final title = (item['title'] ?? '').toString().trim();
-            if (title.isEmpty) continue;
-            final weekday = (item['weekday'] as num?)?.toInt() ?? 0;
-            if (!selectedWeekdays.contains(weekday)) continue;
-            final time = [
-              (item['start'] ?? '').toString().trim(),
-              (item['end'] ?? '').toString().trim(),
-            ].where((value) => value.isNotEmpty).join('–');
-            final details = <String>[
-              if (weekday >= 1 && weekday <= 6) dayNames[weekday],
-              time,
-              title,
-              if ((item['room'] ?? '').toString().trim().isNotEmpty)
-                'кабинет ${item['room']}',
-              if ((item['teacher'] ?? '').toString().trim().isNotEmpty)
-                'педагог ${item['teacher']}',
-            ].where((value) => value.isNotEmpty);
-            lines.add('- ${details.join(' • ')}');
-          }
-          if (lines.isNotEmpty) {
-            contextLines
-              ..add('Сохранённые дополнительные занятия (ДОПы) на выбранные даты:')
-              ..addAll(lines);
-          }
+        for (final row in (jsonDecode(raw) as List).whereType<Map>()) {
+          final item = Map<String, dynamic>.from(row);
+          supplements['${item['id']}|${item['title']}|${item['weekday']}|${item['start']}'] = item;
         }
       } catch (_) {
-        contextLines.add('Локальные данные ДОПов не удалось прочитать.');
+        readFailed = true;
       }
+    }
+    final lines = <String>[];
+    for (final weekday in orderedDates.map((date) => date.weekday).toSet()) {
+      final day = supplements.values
+          .where((item) => (item['weekday'] as num?)?.toInt() == weekday)
+          .toList()
+        ..sort((a, b) => '${a['start']}'.compareTo('${b['start']}'));
+      for (final item in day) {
+        final title = (item['title'] ?? '').toString().trim();
+        if (title.isEmpty) continue;
+        final time = [
+          (item['start'] ?? '').toString().trim(),
+          (item['end'] ?? '').toString().trim(),
+        ].where((value) => value.isNotEmpty).join('–');
+        final details = <String>[
+          dayName(weekday),
+          time,
+          title,
+          if ((item['room'] ?? '').toString().trim().isNotEmpty)
+            'кабинет ${item['room']}',
+          if ((item['teacher'] ?? '').toString().trim().isNotEmpty)
+            'педагог ${item['teacher']}',
+        ].where((value) => value.isNotEmpty);
+        lines.add('- ${details.join(' • ')}');
+      }
+    }
+    if (lines.isNotEmpty) {
+      contextLines
+        ..add('Дополнительные занятия (ДОПы):')
+        ..addAll(lines);
+    } else if (wantsDops) {
+      contextLines.add(readFailed
+          ? 'Не удалось прочитать ДОПы. Открой раздел «ДОПы» и обнови список.'
+          : 'ДОПы на эти дни не найдены. Открой раздел «ДОПы» и обнови список.');
     }
 
     return contextLines.join('\n');

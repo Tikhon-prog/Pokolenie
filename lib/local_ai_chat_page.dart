@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:llm_llamacpp/llm_llamacpp.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'local_ai_chat_store.dart';
 
 typedef _LocalAiActionHandler = Future<String> Function(
   String action,
@@ -135,12 +136,6 @@ class LocalAiChatPage extends StatefulWidget {
   State<LocalAiChatPage> createState() => _LocalAiChatPageState();
 }
 
-class _ChatLine {
-  final bool fromUser;
-  String text;
-  _ChatLine(this.fromUser, this.text);
-}
-
 class _LocalAiChatPageState extends State<LocalAiChatPage> {
   // Keep the chat repository alive across page closes. The package owns a
   // persistent native inference isolate and loads the GGUF model there once.
@@ -236,16 +231,32 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
 этажи, лестницы или маршруты. Для навигации используй только сведения, которые
 приложение явно передало в сообщении. Если данных не хватает, честно скажи об этом.
 Не утверждай, что ты подключён к интернету или школьной базе.
-Если спрашивают о расписании, уроках, ДОПах или заданиях, сначала вызови get_school_context.
+Расписание и ДОПы приложение передаёт тебе само. Бери факты только оттуда.
 Если пользователь просит построить маршрут, обязательно вызови инструмент plan_school_route. Не выдумывай коридоры и лестницы. Если просит добавить кабинет в избранное или убрать его, вызови set_favorite_location. Открывай найденную точку через open_school_location. Изменяй расписание, задания, избранное и настройки только через инструменты приложения. Не изменяй ДОПы: они доступны только для просмотра.
 ''';
 
   final _input = TextEditingController();
   final _scroll = ScrollController();
-  final List<_ChatLine> _lines = [
-    _ChatLine(false,
-        'Привет! Я локальный ИИ-помощник школы «Поколение». Помогу с навигацией, расписанием и школьными делами.')
-  ];
+  static const _greeting =
+      'Привет! Я помощник школы «Поколение». Напиши «что ты умеешь».';
+  static const _helpText = 'Я умею:\n'
+      '• показать расписание: «расписание на завтра»;\n'
+      '• показать ДОПы: «какие у меня допы»;\n'
+      '• построить маршрут: «маршрут от 215 до 319»;\n'
+      '• открыть кабинет на карте: «открой 317»;\n'
+      '• изменить избранное: «добавь 317 в избранное»;\n'
+      '• сохранить заметку: «сохрани заметку: текст».\n'
+      'Эти команды работают без модели. Для свободного разговора скачай модель.';
+  static const _maxInputChars = 600;
+  static const _maxContextChars = 2200;
+  static const _maxToolChars = 1200;
+
+  AiChat _chat = AiChat.empty();
+  late final Future<void> _chatLoadFuture;
+  final List<AiChatLine> _lines = [AiChatLine(false, _greeting)];
+
+  static String _clip(String text, int max) =>
+      text.length <= max ? text : '${text.substring(0, max)}…';
   final List<LLMMessage> _history = [
     LLMMessage(role: LLMRole.system, content: _systemPrompt),
   ];
@@ -270,9 +281,92 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
   void initState() {
     super.initState();
     _catalogLoadFuture = _loadSchoolCatalog();
+    _chatLoadFuture = _restoreLastChat();
     _findExistingModel();
     final activeDownload = _sharedDownload;
     if (activeDownload != null) unawaited(_watchDownload(activeDownload));
+  }
+
+  Future<void> _restoreLastChat() async {
+    final chats = await AiChatStore.load();
+    if (chats.isNotEmpty && mounted) _showChat(chats.first);
+  }
+
+  /// Показывает чат и восстанавливает короткий контекст для модели.
+  void _showChat(AiChat chat) {
+    setState(() {
+      _chat = chat;
+      _statusError = null;
+      _lines
+        ..clear()
+        ..addAll(chat.lines.isEmpty ? [AiChatLine(false, _greeting)] : chat.lines);
+      _history
+        ..clear()
+        ..add(LLMMessage(role: LLMRole.system, content: _systemPrompt));
+      for (final line in chat.lines) {
+        _history.add(LLMMessage(
+          role: line.fromUser ? LLMRole.user : LLMRole.assistant,
+          content: _clip(line.text, _maxInputChars),
+        ));
+      }
+      _trimConversationHistory();
+    });
+    _scrollToBottom();
+  }
+
+  Future<void> _saveChat() async {
+    _chat.lines
+      ..clear()
+      ..addAll(_lines);
+    try {
+      await AiChatStore.save(_chat);
+    } catch (error) {
+      await _writeLog('Не удалось сохранить чат: $error');
+    }
+  }
+
+  Future<void> _openHistory() async {
+    final chats = await AiChatStore.load();
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (sheet) => StatefulBuilder(
+        builder: (sheet, update) => SafeArea(
+          child: chats.isEmpty
+              ? const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('Сохранённых чатов нет.'),
+                )
+              : ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final chat in chats)
+                      ListTile(
+                        title: Text(chat.title),
+                        subtitle: Text(
+                            '${chat.updated.day.toString().padLeft(2, '0')}.${chat.updated.month.toString().padLeft(2, '0')}.${chat.updated.year}'),
+                        selected: chat.id == _chat.id,
+                        onTap: () {
+                          Navigator.of(sheet).pop();
+                          _showChat(chat);
+                        },
+                        trailing: IconButton(
+                          tooltip: 'Удалить чат',
+                          icon: const Icon(Icons.delete_outline_rounded),
+                          onPressed: () async {
+                            await AiChatStore.delete(chat.id);
+                            update(() => chats.remove(chat));
+                            if (chat.id == _chat.id && mounted) {
+                              _showChat(AiChat.empty());
+                            }
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+      ),
+    );
   }
 
   Future<void> _loadSchoolCatalog() async {
@@ -688,9 +782,9 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
     final chat = LlamaCppChatRepository.withModelPath(
       modelPath,
       contextSize: 4096,
-      // llm_llamacpp defaults to batchSize=512; a relevant tool schema now
-      // keeps prompts compact, while 2048 safely handles real school queries.
-      batchSize: 2048,
+      // Пакет должен вмещать весь запрос. Если запрос больше пакета,
+      // llama.cpp аварийно закрывает приложение.
+      batchSize: 4096,
       nGpuLayers: 0,
     );
     _sharedChatRepository = chat;
@@ -726,7 +820,7 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
           ? 'Маршрут найден по школьной карте. Сейчас открою его.'
           : details;
     }
-    return result;
+    return _clip(result, _maxToolChars);
   }
   List<LLMTool> _buildTools(String query) {
     final allowed = localAiToolNamesForQuery(query);
@@ -845,7 +939,9 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
         ),
       ];
     return allTools
-        .where((tool) => allowed.contains(tool.name))
+        // Данные школы приложение передаёт само, инструмент не нужен.
+        .where((tool) =>
+            allowed.contains(tool.name) && tool.name != 'get_school_context')
         .toList(growable: false);
   }
 
@@ -858,6 +954,99 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
 
     final messagesToRemove = ((overflow + 1) ~/ 2) * 2;
     _history.removeRange(1, 1 + messagesToRemove);
+  }
+
+  /// Находит ID одной точки карты: номер кабинета или название места.
+  String? _locationId(String query) {
+    final number = RegExp(r'(?<!\d)\d{3}(?:\.\d+)?(?!\d)').firstMatch(query);
+    if (number != null) return number.group(0);
+    const places = <String, String>{
+      'библиотек': 'place_library',
+      'столов': 'place_canteen',
+      'бассейн': 'place_pool',
+      'спортзал': 'place_sport',
+      'тренаж': 'place_gym',
+      'хореограф': 'place_choreo',
+      'актов': 'place_auditorium',
+      'террас': 'place_terrace',
+    };
+    for (final entry in places.entries) {
+      if (query.contains(entry.key)) return entry.value;
+    }
+    return null;
+  }
+
+  /// Выполняет простые команды без модели. Возвращает null, если это не команда.
+  Future<String?> _directAnswer(String text) async {
+    final query = text.toLowerCase().replaceAll('ё', 'е');
+    bool hasAny(List<String> markers) => markers.any(query.contains);
+
+    if (query.trim() == 'помощь' ||
+        hasAny(['что ты умеешь', 'что умеешь', 'что ты можешь'])) {
+      return _helpText;
+    }
+    final tools = localAiToolNamesForQuery(query);
+    if (widget.actionHandler != null) {
+      final note = RegExp(r'(?:сохрани|запиши|создай|добавь)\s+заметку\s*:\s*([\s\S]+)',
+              caseSensitive: false)
+          .firstMatch(text);
+      if (note != null) {
+        return _runAction(
+            'save_personal_note', {'title': '', 'body': note.group(1)!.trim()});
+      }
+      final id = _locationId(query);
+      if (query.contains('избран') && id != null) {
+        final remove = hasAny(['убери', 'убрать', 'удали']);
+        return _runAction('set_favorite_location',
+            {'location_id': id, 'favorite': remove ? 'нет' : 'да'});
+      }
+      if (tools.contains('plan_school_route')) {
+        final clean = query.replaceAll(RegExp(r'[?!.]+$'), '');
+        final both = RegExp(r'(?:^|\s)от\s+(.+?)\s+до\s+(.+)$').firstMatch(clean);
+        final one = RegExp(r'(?:^|\s)до\s+(.+)$').firstMatch(clean);
+        return _runAction('plan_school_route', {
+          'destination': both?.group(2) ?? one?.group(1) ?? clean,
+          'origin': both?.group(1) ?? '',
+        });
+      }
+      if (tools.contains('open_school_location') && id != null) {
+        return _runAction('open_school_location', {'location_id': id});
+      }
+    }
+
+    final changes = hasAny([
+      'добав', 'убери', 'удали', 'измени', 'переимен', 'установи', 'выбери',
+      'поменяй', 'смени', 'сохрани', 'запиши', 'создай', 'маршрут',
+    ]);
+    final asksData = hasAny(['расписан', 'урок', 'доп', 'круж', 'секц', 'занят']);
+    final loader = widget.schoolContextLoader;
+    if (!changes && asksData && loader != null) {
+      final data = await loader(text);
+      const service = ['Текущее время', 'Сегодня:', 'Завтра:', 'Запрошенные даты'];
+      return data
+          .split('\n')
+          .where((line) => !service.any(line.startsWith))
+          .join('\n');
+    }
+    return null;
+  }
+
+  /// Открывает маршрут или точку карты после ответа.
+  Future<void> _openPending() async {
+    final routeId = _pendingOpenSchoolRouteId;
+    final originId = _pendingOpenSchoolRouteOriginId;
+    final locationId = _pendingOpenMapLocationId;
+    _pendingOpenSchoolRouteId = null;
+    _pendingOpenSchoolRouteOriginId = null;
+    _pendingOpenMapLocationId = null;
+    if (!mounted) return;
+    final routeHandler = widget.onOpenSchoolRoute;
+    if (routeId != null && routeHandler != null) {
+      await routeHandler(routeId, originId);
+    } else if (locationId != null) {
+      widget.onOpenMapLocation?.call(locationId);
+      Navigator.of(context).pop();
+    }
   }
 
   String? _offlineRoomAnswer(String text) {
@@ -888,7 +1077,7 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
       'спортзал': ['place_sport', 'place_gym'],
       'спортивн': ['place_sport'],
       'хореограф': ['place_choreo'],
-      'акт': ['place_auditorium'],
+      'актов': ['place_auditorium'],
       'террас': ['place_terrace'],
       'дрон': ['place_drone'],
       'инженер': ['place_engineering'],
@@ -942,10 +1131,9 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
       'Во сколько начинается мой ближайший ДОП?',
       'Какие у меня ближайшие дополнительные занятия?',
     ],
-    'Задания': [
-      'Что мне нужно сдать сегодня?',
-      'Добавь домашнее задание по алгебре на завтра к 18:00',
-      'Какие контрольные и проекты у меня скоро?',
+    'Уроки': [
+      'Какие у меня уроки сегодня?',
+      'Какие у меня уроки завтра?',
     ],
     'Заметки': [
       'Сохрани заметку: подготовиться к контрольной по алгебре',
@@ -974,100 +1162,70 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
     setState(() {
       _busy = true;
       _statusError = null;
-      _lines.add(_ChatLine(true, text));
+      _lines.add(AiChatLine(true, text));
     });
     _scrollToBottom();
 
     await _catalogLoadFuture;
+    await _chatLoadFuture;
     if (!mounted) return;
+    // Восстановление чата могло заменить список: вернуть вопрос.
+    if (_lines.isEmpty || !_lines.last.fromUser || _lines.last.text != text) {
+      setState(() => _lines.add(AiChatLine(true, text)));
+    }
+    // Сохранить вопрос сразу: он не пропадёт, даже если приложение закроется.
+    await _saveChat();
 
-    final lowerQuery = text.toLowerCase();
-    final asksForRoute = lowerQuery.contains('маршрут') ||
-        lowerQuery.contains('пролож') ||
-        lowerQuery.contains('как пройти') ||
-        lowerQuery.contains('как дойти') ||
-        lowerQuery.contains('как попасть') ||
-        lowerQuery.contains('доведи') ||
-        lowerQuery.contains('построй путь') ||
-        lowerQuery.contains('путь до') ||
-        lowerQuery.contains('путь от') ||
-        lowerQuery.contains('пройти до') ||
-        lowerQuery.contains('дойди до');
-    final asksForAction = asksForRoute ||
-        lowerQuery.contains('добавь') ||
-        lowerQuery.contains('добавить') ||
-        lowerQuery.contains('в избранное') ||
-        lowerQuery.contains('избранного') ||
-        lowerQuery.contains('избранное') ||
-        lowerQuery.contains('избран') ||
-        lowerQuery.contains('убери') ||
-        lowerQuery.contains('убрать') ||
-        lowerQuery.contains('удали') ||
-        lowerQuery.contains('удалить') ||
-        lowerQuery.contains('сохрани') ||
-        lowerQuery.contains('сохранить') ||
-        lowerQuery.contains('измени') ||
-        lowerQuery.contains('изменить') ||
-        lowerQuery.contains('переименуй') ||
-        lowerQuery.contains('установи') ||
-        lowerQuery.contains('установить') ||
-        lowerQuery.contains('выбери') ||
-        lowerQuery.contains('выбрать') ||
-        lowerQuery.contains('отметь') ||
-        lowerQuery.contains('выполнено') ||
-        lowerQuery.contains('открой') ||
-        lowerQuery.contains('открыть') ||
-        lowerQuery.contains('запиши') ||
-        lowerQuery.contains('создай');
-    final offlineAnswer = asksForAction ? null : _offlineRoomAnswer(text);
-    if (offlineAnswer != null) {
+    String? direct;
+    try {
+      direct = await _directAnswer(text);
+    } catch (error) {
+      await _writeLog('Ошибка команды: $error');
+      direct = 'Не удалось выполнить команду. Проверь данные и повтори.';
+    }
+    // Команды изменения, которые не распознаны выше, выполняет модель.
+    final lower = text.toLowerCase();
+    const changeWords = ['добав', 'убер', 'удали', 'измени', 'переимен', 'установи', 'выбери', 'поменяй', 'смени'];
+    if (!changeWords.any(lower.contains)) direct ??= _offlineRoomAnswer(text);
+    if (!mounted) return;
+    if (direct != null) {
       setState(() {
-        _lines.add(_ChatLine(false, offlineAnswer));
+        _lines.add(AiChatLine(false, direct!));
         _busy = false;
       });
       _scrollToBottom();
+      await _saveChat();
+      await _openPending();
       return;
     }
 
     if (_modelPath == null) {
       setState(() {
-        _lines.add(_ChatLine(false,
+        _lines.add(AiChatLine(false,
             'Свободный диалог пока недоступен: локальная модель ещё не скачана. Нажми «Скачать модель» ниже. Поиск кабинетов и подсказки по навигации доступны уже сейчас без модели и интернета.'));
         _busy = false;
       });
       _scrollToBottom();
+      await _saveChat();
       return;
     }
 
-    final answerLine = _ChatLine(false, '');
+    final answerLine = AiChatLine(false, '');
     setState(() => _lines.add(answerLine));
     try {
       await _ensureLoaded();
 
       var schoolContext = '';
-      // In the app build, school data is fetched on demand through the
-      // get_school_context tool. Only use the callback as a fallback when no
-      // action handler is connected; never prepend a whole school week to
-      // unrelated questions such as greetings or general chat.
-      if (widget.actionHandler == null && localAiQueryNeedsSchoolContext(text)) {
+      if (localAiQueryNeedsSchoolContext(text)) {
         try {
           schoolContext = await widget.schoolContextLoader?.call(text) ?? '';
         } catch (error) {
-          if (mounted) {
-            setState(() {
-              _statusError = 'Не удалось прочитать локальное расписание: $error';
-            });
-          }
+          await _writeLog('Не удалось прочитать расписание: $error');
         }
       }
       if (!mounted) return;
-      // Контекст модели — 4096 токенов, кириллица занимает много токенов.
-      // Недельное расписание целиком переполняло его, и модель зависала.
-      const maxContextChars = 2200;
-      if (schoolContext.length > maxContextChars) {
-        schoolContext =
-            '${schoolContext.substring(0, maxContextChars)}\n(данные сокращены)';
-      }
+      // Контекст модели ограничен. Длинные данные сокращаются.
+      schoolContext = _clip(schoolContext, _maxContextChars);
 
       _history.add(LLMMessage(role: LLMRole.user, content: text));
       _trimConversationHistory();
@@ -1086,7 +1244,6 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
         ..._history.skip(1),
       ];
       final repo = _chatRepository!;
-      String? rawAssistantTurn;
       final nativeProblem = await _nativeEngineProblem();
       if (nativeProblem != null) throw StateError(nativeProblem);
       var gotChunk = false;
@@ -1112,10 +1269,6 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
           if (mounted && _statusError != null) setState(() => _statusError = null);
         }
         final message = chunk.message;
-        final rawContent = message?.rawContent;
-        if (rawContent != null && rawContent.isNotEmpty) {
-          rawAssistantTurn = rawContent;
-        }
         final part = message?.content ?? '';
         if (part.isNotEmpty && mounted) {
           answerLine.text += part;
@@ -1131,26 +1284,11 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
       }
       _history.add(LLMMessage(
         role: LLMRole.assistant,
-        content: rawAssistantTurn ?? answerLine.text,
+        content: _clip(answerLine.text, _maxInputChars),
       ));
       _trimConversationHistory();
-      final openRouteId = _pendingOpenSchoolRouteId;
-      final openRouteOriginId = _pendingOpenSchoolRouteOriginId;
-      _pendingOpenSchoolRouteId = null;
-      _pendingOpenSchoolRouteOriginId = null;
-      if (openRouteId != null && mounted) {
-        final routeHandler = widget.onOpenSchoolRoute;
-        if (routeHandler != null) {
-          await routeHandler(openRouteId, openRouteOriginId);
-          return;
-        }
-      }
-      final openLocationId = _pendingOpenMapLocationId;
-      _pendingOpenMapLocationId = null;
-      if (openLocationId != null && mounted) {
-        widget.onOpenMapLocation?.call(openLocationId);
-        Navigator.of(context).pop();
-      }
+      await _saveChat();
+      await _openPending();
     } catch (error) {
       debugPrint('[Поколение AI] Ошибка локальной модели: $error');
       await _writeLog('Ошибка локальной модели: $error');
@@ -1175,6 +1313,7 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
         });
       }
     } finally {
+      await _saveChat();
       if (mounted) {
         setState(() => _busy = false);
         _scrollToBottom();
@@ -1235,16 +1374,14 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
         title: const Text('Локальный ИИ-помощник'),
         actions: [
           IconButton(
-            tooltip: 'Очистить чат',
-            onPressed: _busy ? null : () => setState(() {
-              _lines
-                ..clear()
-                ..add(_ChatLine(false, 'Чат очищен. Я работаю локально на этом устройстве.'));
-              _history
-                ..clear()
-                ..add(LLMMessage(role: LLMRole.system, content: _systemPrompt));
-            }),
-            icon: const Icon(Icons.delete_outline_rounded),
+            tooltip: 'История чатов',
+            onPressed: _busy ? null : _openHistory,
+            icon: const Icon(Icons.history_rounded),
+          ),
+          IconButton(
+            tooltip: 'Новый чат',
+            onPressed: _busy ? null : () => _showChat(AiChat.empty()),
+            icon: const Icon(Icons.add_comment_outlined),
           ),
         ],
       ),
@@ -1430,6 +1567,9 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
                       minLines: 1,
                       maxLines: 5,
                       textInputAction: TextInputAction.send,
+                      inputFormatters: [
+                        LengthLimitingTextInputFormatter(_maxInputChars),
+                      ],
                       onSubmitted: (_) => _send(),
                       decoration: const InputDecoration(
                         hintText: 'Спроси что-нибудь…',
