@@ -126,5 +126,62 @@ void main() {
         isFalse,
       );
     });
+
+    test('accepts only expired matching intranet certificate', () {
+      final now = DateTime.utc(2026, 12, 21);
+      final common = {
+        'host': 'intranet.pokolenie.school',
+        'port': 443,
+        'subject': 'CN=intranet.pokolenie.school',
+        'startValidity': DateTime.utc(2025, 1, 1),
+        'endValidity': DateTime.utc(2026, 1, 1),
+        'now': now,
+      };
+
+      expect(
+        DopParser.acceptsExpiredIntranetCertificate(
+          host: common['host'] as String,
+          port: common['port'] as int,
+          subject: common['subject'] as String,
+          startValidity: common['startValidity'] as DateTime,
+          endValidity: common['endValidity'] as DateTime,
+          now: common['now'] as DateTime,
+        ),
+        isTrue,
+      );
+      expect(
+        DopParser.acceptsExpiredIntranetCertificate(
+          host: 'example.com',
+          port: 443,
+          subject: 'CN=example.com',
+          startValidity: DateTime.utc(2025, 1, 1),
+          endValidity: DateTime.utc(2026, 1, 1),
+          now: now,
+        ),
+        isFalse,
+      );
+      expect(
+        DopParser.acceptsExpiredIntranetCertificate(
+          host: 'intranet.pokolenie.school',
+          port: 443,
+          subject: 'CN=wrong.example',
+          startValidity: DateTime.utc(2025, 1, 1),
+          endValidity: DateTime.utc(2026, 1, 1),
+          now: now,
+        ),
+        isFalse,
+      );
+      expect(
+        DopParser.acceptsExpiredIntranetCertificate(
+          host: 'intranet.pokolenie.school',
+          port: 443,
+          subject: 'CN=intranet.pokolenie.school',
+          startValidity: DateTime.utc(2025, 1, 1),
+          endValidity: DateTime.utc(2027, 1, 1),
+          now: now,
+        ),
+        isFalse,
+      );
+    });
   });
 }
