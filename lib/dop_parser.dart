@@ -847,7 +847,7 @@ class DopParser {
   String _textTag(String html, String tag) {
     return _clean(
       RegExp(
-        '<$tag\\b[^>]*>([\s\\S]*?)</$tag>',
+        '<$tag\\b[^>]*>([\\s\\S]*?)</$tag>',
         caseSensitive: false,
       ).firstMatch(html)?.group(1) ?? '',
     );
@@ -862,13 +862,13 @@ class DopParser {
 
     final escapedClassName = RegExp.escape(className);
     final doubleQuote = RegExp(
-      '<$tagName\\b[^>]*class\s*=\s*"[^"]*\\b$escapedClassName\\b[^"]*"[^>]*>([\s\\S]*?)</$tagName>',
+      '<$tagName\\b[^>]*class\\s*=\\s*"[^"]*\\b$escapedClassName\\b[^"]*"[^>]*>([\\s\\S]*?)</$tagName>',
       caseSensitive: false,
     ).firstMatch(html);
 
     final match = doubleQuote ??
         RegExp(
-          "<$tagName\\b[^>]*class\s*=\s*'[^']*\\b$escapedClassName\\b[^']*'[^>]*>([\s\\S]*?)</$tagName>",
+          "<$tagName\\b[^>]*class\\s*=\\s*'[^']*\\b$escapedClassName\\b[^']*'[^>]*>([\\s\\S]*?)</$tagName>",
           caseSensitive: false,
         ).firstMatch(html);
 
