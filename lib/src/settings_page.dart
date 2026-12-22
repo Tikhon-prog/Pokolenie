@@ -298,6 +298,18 @@ class _SettingsBodyState extends State<_SettingsBody> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _openFeedback() async {
+    final uri = Uri.parse(
+      'https://max.ru/join/oX1tfHy-CO1YGebOLQgJ8svElkQvWO3z1VZHzOtywYo',
+    );
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened) _notice('Не удалось открыть канал MAX. Проверь подключение к интернету.');
+    } catch (_) {
+      _notice('Не удалось открыть канал MAX.');
+    }
+  }
+
   Future<void> _testNotification() async {
     try {
       await LocalNotificationService().showIncomingNotification(
