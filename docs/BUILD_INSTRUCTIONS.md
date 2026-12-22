@@ -151,7 +151,7 @@ flutter build linux --release
 - Нативные библиотеки (`libllama.so`, `libggml*.so`) скачивает сама сборка из GitHub, поэтому при `flutter build linux` нужен интернет.
 - У этих библиотек SONAME вида `libggml.so.0`, а файлы кладутся без `.0`. `linux/cmake/link_sonames.cmake` на этапе сборки создаёт недостающие ссылки `*.so.0` в `bundle/lib`, а приложение дополнительно заранее подгружает библиотеки по полному пути. Ничего вручную делать не нужно.
 - Проверка: `ls -l build/linux/x64/release/bundle/lib | grep -E "llama|ggml"` — рядом с `libllama.so` и `libggml.so` должны быть ссылки `libllama.so.0`, `libggml.so.0`, `libggml-base.so.0`.
-- **Процессор без AVX (Celeron N4000 и подобные).** Готовая `libggml-cpu.so` собрана с AVX, и на таком CPU приложение молча закрывается при первом сообщении нейросети (код выхода 132, SIGILL). Проверка: `grep -c avx /proc/cpuinfo` (0 = AVX нет). Решение — один раз собрать llama.cpp без AVX (нужны `git cmake g++`, 10–20 минут, интернет):
+- **Процессор без AVX (Celeron N4000 и подобные).** Готовая `libggml-cpu.so` собрана с AVX, и на таком CPU приложение молча закрывается при первом сообщении нейросети (код выхода 132, SIGILL). Проверка: `grep -c avx /proc/cpuinfo` (0 = AVX нет). `flutter build linux` сам замечает CPU без AVX2 и собирает llama.cpp без AVX (нужны `git cmake g++`, интернет; первая сборка дольше на 10–20 минут). Если библиотек в bundle нет, помощник покажет ошибку вместо падения. То же вручную:
 
   ```bash
   sudo apt install -y git cmake g++

@@ -21,6 +21,15 @@ typedef _LocalAiActionHandler = Future<String> Function(
 typedef _LocalAiRouteHandler = Future<void> Function(String destinationId, String? originId);
 
 
+/// Whether an x86 `/proc/cpuinfo` lacks AVX2. Other architectures have no
+/// `flags` line and are never reported.
+bool localAiCpuLacksAvx2(String cpuInfo) {
+  final flags = RegExp(r'^flags\s*:(.*)$', multiLine: true)
+      .firstMatch(cpuInfo)
+      ?.group(1);
+  return flags != null && !flags.split(RegExp(r'\s+')).contains('avx2');
+}
+
 /// Returns only the local tools relevant to the current question. Passing all
 /// nine schemas on every turn made even a greeting exceed llama.cpp's default
 /// 512-token batch on low-memory devices.
@@ -1433,6 +1442,21 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
     if (!Platform.isWindows && !Platform.isLinux) return null;
     try {
       final exeDir = File(Platform.resolvedExecutable).parent;
+      // Готовые библиотеки требуют AVX2: на CPU без него вызов нейросети
+      // убивает процесс (SIGILL), и перехватить это уже нельзя.
+      if (Platform.isLinux &&
+          !await File('${exeDir.path}/lib/native_cpu.marker').exists()) {
+        // Файлы /proc имеют нулевой размер, поэтому читаем потоком.
+        final cpuInfo = await File('/proc/cpuinfo')
+            .openRead()
+            .transform(latin1.decoder)
+            .join();
+        if (localAiCpuLacksAvx2(cpuInfo)) {
+          return 'Процессор без AVX2, а приложение собрано со стандартными '
+              'библиотеками ИИ. Выполни: bash tool/build_llama_cpu.sh, затем '
+              'flutter build linux --release.';
+        }
+      }
       final dirs = Platform.isLinux
           ? <Directory>[exeDir, Directory('${exeDir.path}/lib')]
           : <Directory>[exeDir];
