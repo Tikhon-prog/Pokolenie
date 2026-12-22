@@ -425,6 +425,10 @@ class _SettingsBodyState extends State<_SettingsBody> {
       _SettingsEntry('Помощь', Icons.info_outline_rounded, 'О приложении', 'Приложение школы «Поколение»',
           'версия информация', onTap: () => Navigator.of(context)
               .push(MaterialPageRoute<void>(builder: (_) => const AboutPage()))),
+      _SettingsEntry('Обратная связь', Icons.rate_review_rounded, 'Отзывы и предложения',
+          'Ошибки, идеи и пожелания в канале MAX',
+          'отзыв отзывы предложения идея ошибки max макс канал обратная связь',
+          onTap: _openFeedback),
       _SettingsEntry('Для сотрудников', Icons.verified_user_rounded, 'Школьная учётная запись',
           'Вход через школьный SSO', 'войти выйти аккаунт пароль логин',
           onTap: () => page._schoolAccount(context)),
