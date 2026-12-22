@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'local_ai_chat_page.dart';
 import 'local_ai_chat_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'bell_countdown.dart';
 import 'schedule_time.dart';
 import 'notes_page.dart';
