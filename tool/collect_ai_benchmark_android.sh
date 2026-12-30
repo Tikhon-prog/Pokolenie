@@ -30,7 +30,7 @@ mkdir -p "$OUT"
   "${ADB[@]}" shell cat /proc/swaps
   echo
   echo "=== STORAGE ==="
-  "${ADB[@]}" shell df -T /data
+  "${ADB[@]}" shell df -T /data || true
   echo
   echo "=== APP ==="
   "${ADB[@]}" shell dumpsys package "$PACKAGE" | grep -E 'versionName=|versionCode=' || true
