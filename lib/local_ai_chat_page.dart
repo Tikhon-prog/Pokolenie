@@ -1400,6 +1400,9 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
           ),
       ];
       final repo = _chatRepository!;
+      final requestTools = widget.actionHandler == null || file != null
+          ? const <LLMTool>[]
+          : _buildTools(text);
       final nativeProblem = await _nativeEngineProblem();
       if (nativeProblem != null) throw StateError(nativeProblem);
       var gotChunk = false;
@@ -1421,9 +1424,7 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
         await for (final chunk in repo.streamChat(
           _modelPath!,
           messages: messages,
-          tools: widget.actionHandler == null || file != null
-              ? const <LLMTool>[]
-              : _buildTools(text),
+          tools: requestTools,
           options: const LLMChatOptions(toolAttempts: 4),
         ).timeout(const Duration(minutes: 3))) {
           if (!gotChunk) {
@@ -1437,7 +1438,7 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
             firstTokenMs = timing.elapsed.inMilliseconds;
           }
           if (chunk.done && chunk.evalCount != null) {
-            generatedTokens = chunk.evalCount!;
+            generatedTokens += chunk.evalCount!;
           }
           if (part.isNotEmpty && mounted) {
             answerLine.text += part;
@@ -1453,7 +1454,9 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
         ..addValue('first_token_ms', firstTokenMs)
         ..addValue('stream_first_token_ms', firstTokenStreamMs)
         ..addValue('generated_tokens', generatedTokens);
-      if (firstTokenStreamMs != null &&
+      timing.addValue('tool_count', requestTools.length);
+      if (requestTools.isEmpty &&
+          firstTokenStreamMs != null &&
           inferenceWatch.elapsedMilliseconds > firstTokenStreamMs) {
         final generationMs =
             inferenceWatch.elapsedMilliseconds - firstTokenStreamMs;
