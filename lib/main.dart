@@ -64,6 +64,7 @@ Future<void> _seedOnlineSettings() async {
 }
 
 Future<void> main() async {
+  final appStartupWatch = Stopwatch()..start();
   WidgetsFlutterBinding.ensureInitialized();
   if (defaultTargetPlatform == TargetPlatform.android ||
       defaultTargetPlatform == TargetPlatform.iOS) {
@@ -76,6 +77,12 @@ Future<void> main() async {
   try { await _seedOnlineSettings(); } catch (error) { debugPrint('main: ${error.runtimeType}'); }
   try { await LocalNotificationService().initialize(); } catch (error) { debugPrint('main: ${error.runtimeType}'); }
   runApp(const PokolenieApp());
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    debugPrint(
+      '[Поколение AI] ai_timing event=app_first_frame '
+      'total_ms=${appStartupWatch.elapsedMilliseconds}',
+    );
+  });
   // Re-register FCM token/listeners in the background after a prior SSO login.
   unawaited(SchoolAccountService().restoreSession());
   unawaited(desktop_polling.startDesktopNotificationPolling());
