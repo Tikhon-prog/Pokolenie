@@ -444,7 +444,7 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
   }
 
   Future<void> _findExistingModel() async {
-    final checkWatch = Stopwatch()..start();
+    final checkTiming = LocalAiTiming('model_check');
     var headerMs = 0;
     var markerMs = 0;
     var hashMs = 0;
@@ -510,11 +510,12 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
         });
       }
     } finally {
-      debugPrint(
-        '[Поколение AI] ai_timing event=model_check result=$result '
-        'header_ms=$headerMs marker_ms=$markerMs hash_ms=$hashMs '
-        'total_ms=${checkWatch.elapsedMilliseconds}',
-      );
+      checkTiming
+        ..addDuration('header', Duration(milliseconds: headerMs))
+        ..addDuration('marker', Duration(milliseconds: markerMs))
+        ..addDuration('hash', Duration(milliseconds: hashMs))
+        ..addValue('result', result)
+        ..finish();
       if (mounted) setState(() => _checkingModel = false);
     }
   }
@@ -1417,12 +1418,12 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
       });
       try {
         await for (final chunk in repo.streamChat(
-        _modelPath!,
-        messages: messages,
-        tools: widget.actionHandler == null || file != null
-            ? const <LLMTool>[]
-            : _buildTools(text),
-        options: const LLMChatOptions(toolAttempts: 4),
+          _modelPath!,
+          messages: messages,
+          tools: widget.actionHandler == null || file != null
+              ? const <LLMTool>[]
+              : _buildTools(text),
+          options: const LLMChatOptions(toolAttempts: 4),
         ).timeout(const Duration(minutes: 3))) {
           if (!gotChunk) {
             gotChunk = true;
