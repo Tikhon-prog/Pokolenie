@@ -24,7 +24,7 @@ class LocalAiTiming {
 
   void addValue(String name, Object? value) {
     if (_finished || value == null) return;
-    if (value is num || value is bool || value is String) {
+    if (value is num || value is bool || (name == 'result' && value is String)) {
       _values[name] = value;
     }
   }

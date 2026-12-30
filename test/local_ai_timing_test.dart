@@ -14,6 +14,7 @@ void main() {
         ..addDuration('model_check', const Duration(milliseconds: 12))
         ..addValue('first_token_ms', 34)
         ..addValue('generated_tokens', 7)
+        ..addValue('untrusted', 'private prompt text')
         ..finish()
         ..finish();
       expect(messages, hasLength(1));
@@ -23,6 +24,7 @@ void main() {
       expect(messages.single, contains('first_token_ms=34'));
       expect(messages.single, contains('generated_tokens=7'));
       expect(messages.single, isNot(contains('prompt')));
+      expect(messages.single, isNot(contains('private prompt text')));
     } finally {
       debugPrint = previous;
     }

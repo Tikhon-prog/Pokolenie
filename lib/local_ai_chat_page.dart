@@ -1454,7 +1454,7 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
         final generationMs = inferenceWatch.elapsedMilliseconds - firstTokenMs;
         timing.addValue(
           'tokens_per_sec',
-          (generatedTokens * 1000 / generationMs).toStringAsFixed(2),
+          generatedTokens * 1000 / generationMs,
         );
       }
       timing
