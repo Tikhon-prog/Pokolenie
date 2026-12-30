@@ -9,7 +9,7 @@
 - В исходном `inference_isolate_handler.dart` каждый запрос вызывает `llama_model_load_from_file()`, затем создаёт контекст через `llama_init_from_model()`; в `finally` освобождаются контекст и модель.
 - `LlamaCppChatRepository.withModelPath()` только сохраняет путь. Возврат конструктора не означает готовность движка или модели.
 - Поэтому текущая реализация повторно загружает примерно 491 МБ весов на каждый запрос. Это подтверждено чтением исходников версии 0.7.0, но влияние на время ещё нужно измерить на целевых устройствах.
-- В upstream `LlamaCppModel.load()` параметры по умолчанию соответствуют mmap включён, mlock выключен. Однако путь `withModelPath` использует другой обработчик и вызывает `llama_model_default_params()` напрямую; явного выбора режима в этом пути нет. Не включать mlock.
+- В закреплённом llama.cpp commit `25ae3a9` `llama_model_default_params()` задаёт `LLAMA_LOAD_MODE_AUTO`; `llama-model-loader.cpp` трактует `AUTO` как `use_mmap=true`, а `use_mlock` не включается. Значит, текущий путь `withModelPath` уже использует mmap по умолчанию. Явно включать mlock не нужно.
 - `contextSize=4096`, `batchSize=4096`, `nGpuLayers=0` сохранены. Сравнение batch/context и GPU backend отложено до baseline.
 
 ## Добавлено в приложении
@@ -38,6 +38,7 @@ Baseline требует минимум пяти холодных и пяти т�
 - Документация `llm_llamacpp 0.7.0` описывает разделение `LlamaCppRepository` и `LlamaCppChatRepository`, а также model pooling. Однако при аудите фактического пути `withModelPath` -> `streamChat` обнаружено повторное создание модели в inference handler. Для этой ветки приоритет имеет проверенный исходный код именно установленной версии, а не общее описание API: https://pub.dev/documentation/llm_llamacpp/latest/llm_llamacpp/
 - llama.cpp CLI документирует отдельные параметры числа потоков, размера контекста, batch и внутреннего perf-отчёта. Это подтверждает необходимость измерять параметры по отдельности; CLI значения нельзя напрямую считать эквивалентом параметров Dart-пакета: https://github.com/ggml-org/llama.cpp/blob/master/tools/cli/README.md
 - Руководство llama.cpp по генерации рекомендует проверять oversubscription CPU и сравнивать число потоков, а не считать «больше потоков» универсальным ускорением. Приведённые там цифры относятся к другой машине и модели, поэтому в проект не переносились: https://github.com/ggml-org/llama.cpp/blob/master/docs/development/token_generation_performance_tips.md
+- Исходники закреплённого llama.cpp commit подтверждают, что `LLAMA_LOAD_MODE_AUTO` включает mmap: https://github.com/ggml-org/llama.cpp/blob/25ae3a9b331fffea50ff8d07a5cad34c33f1276f/src/llama.cpp и https://github.com/ggml-org/llama.cpp/blob/25ae3a9b331fffea50ff8d07a5cad34c33f1276f/src/llama-model-loader.cpp
 - Обсуждение llama.cpp #25951 показывает, что медленная загрузка GGUF не обязательно равна медленному чтению диска: на результат влияют page faults, подготовка весов, память и передача на backend. Это форумная гипотеза/методика диагностики, не benchmark для «Поколения»: https://github.com/ggml-org/llama.cpp/discussions/25951
 
 ## Состояние этапов
