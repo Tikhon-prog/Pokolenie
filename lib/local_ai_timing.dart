@@ -5,8 +5,13 @@ import 'package:flutter/foundation.dart';
 /// Only stage names and numeric diagnostics are accepted. Prompts, responses,
 /// chat history and personal data are never passed to this logger.
 class LocalAiTiming {
-  LocalAiTiming(this.event) : _watch = Stopwatch()..start();
+  LocalAiTiming(this.event)
+      : id = ++_nextRunId,
+        _watch = Stopwatch()..start();
 
+  static int _nextRunId = 0;
+
+  final int id;
   final String event;
   final Stopwatch _watch;
   final Map<String, Object> _values = <String, Object>{};
@@ -31,7 +36,7 @@ class LocalAiTiming {
         .map((entry) => '${entry.key}=${entry.value}')
         .join(' ');
     debugPrint(
-      '[Поколение AI] ai_timing event=$event '
+      '[Поколение AI] ai_timing run=$id event=$event '
       'total_ms=${_watch.elapsedMilliseconds}'
       '${fields.isEmpty ? '' : ' $fields'}',
     );
