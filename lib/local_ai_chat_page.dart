@@ -499,6 +499,7 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
       if (mounted) setState(() => _modelPath = file.path);
       result = markerIsValid ? 'verified_marker' : 'verified_sha256';
     } catch (error) {
+      result = 'error';
       if (mounted) {
         setState(() {
           _statusError = 'Не удалось проверить локальную модель: $error';
@@ -1411,32 +1412,32 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
         }
       });
       try {
-      await for (final chunk in repo.streamChat(
+        await for (final chunk in repo.streamChat(
         _modelPath!,
         messages: messages,
         tools: widget.actionHandler == null || file != null
             ? const <LLMTool>[]
             : _buildTools(text),
         options: const LLMChatOptions(toolAttempts: 4),
-      ).timeout(const Duration(minutes: 3))) {
-        if (!gotChunk) {
-          gotChunk = true;
-          if (mounted && _statusError != null) setState(() => _statusError = null);
+        ).timeout(const Duration(minutes: 3))) {
+          if (!gotChunk) {
+            gotChunk = true;
+            if (mounted && _statusError != null) setState(() => _statusError = null);
+          }
+          final message = chunk.message;
+          final part = message?.content ?? '';
+          if (part.isNotEmpty && firstTokenMs == null) {
+            firstTokenMs = inferenceWatch.elapsedMilliseconds;
+          }
+          if (chunk.done && chunk.evalCount != null) {
+            generatedTokens = chunk.evalCount!;
+          }
+          if (part.isNotEmpty && mounted) {
+            answerLine.text += part;
+            setState(() {});
+            _scrollToBottom();
+          }
         }
-        final message = chunk.message;
-        final part = message?.content ?? '';
-        if (part.isNotEmpty && firstTokenMs == null) {
-          firstTokenMs = inferenceWatch.elapsedMilliseconds;
-        }
-        if (chunk.done && chunk.evalCount != null) {
-          generatedTokens = chunk.evalCount!;
-        }
-        if (part.isNotEmpty && mounted) {
-          answerLine.text += part;
-          setState(() {});
-          _scrollToBottom();
-        }
-      }
       } finally {
         watchdog.cancel();
       }
@@ -1451,7 +1452,9 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
           (generatedTokens * 1000 / generationMs).toStringAsFixed(2),
         );
       }
-      timing.finish();
+      timing
+        ..addValue('result', 'success')
+        ..finish();
       if (answerLine.text.trim().isEmpty) {
         answerLine.text = 'Модель не вернула ответ. Попробуй сформулировать вопрос короче.';
       }
@@ -1490,6 +1493,9 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
         });
       }
     } finally {
+      timing
+        ..addValue('result', 'completed_or_cancelled')
+        ..finish();
       await _saveChat();
       if (mounted) {
         setState(() => _busy = false);
