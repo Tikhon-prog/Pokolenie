@@ -14,6 +14,7 @@ import 'local_ai_attachment.dart';
 import 'local_ai_chat_store.dart';
 import 'local_ai_commands.dart';
 import 'local_ai_timing.dart';
+import 'local_ai_model_validation.dart';
 
 typedef _LocalAiActionHandler = Future<String> Function(
   String action,
@@ -469,17 +470,23 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
         headerMs = headerWatch.elapsedMilliseconds;
       }
 
-      if (String.fromCharCodes(header) != 'GGUF') {
+      if (!localAiHasGgufMagic(header)) {
         throw const FormatException('Файл не имеет формата GGUF.');
       }
 
       final markerWatch = Stopwatch()..start();
       final stat = await file.stat();
       final marker = File('${file.path}.verified');
-      final expectedMarker =
-          '$_modelSha256:${stat.size}:${stat.modified.microsecondsSinceEpoch}';
+      final expectedMarker = localAiVerificationMarker(
+        sha256: _modelSha256,
+        size: stat.size,
+        modified: stat.modified,
+      );
       final markerIsValid = await marker.exists() &&
-          (await marker.readAsString()).trim() == expectedMarker;
+          localAiVerificationMarkerMatches(
+            expected: expectedMarker,
+            actual: await marker.readAsString(),
+          );
       markerMs = markerWatch.elapsedMilliseconds;
 
       // Hash the large model on first use and whenever its size or modification
