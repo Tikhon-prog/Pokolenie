@@ -17,6 +17,7 @@ void main() {
         ..finish()
         ..finish();
       expect(messages, hasLength(1));
+      expect(messages.single, matches(RegExp(r'.*run=\d+.*')));
       expect(messages.single, contains('event=test'));
       expect(messages.single, contains('model_check_ms=12'));
       expect(messages.single, contains('first_token_ms=34'));

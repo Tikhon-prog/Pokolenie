@@ -43,6 +43,11 @@ void main() {
         size: 491000000,
         modified: modified.add(const Duration(seconds: 1)),
       );
+      final changedHash = localAiVerificationMarker(
+        sha256: 'different-hash',
+        size: 491000000,
+        modified: modified,
+      );
       expect(
         localAiVerificationMarkerMatches(
           expected: marker,
@@ -54,6 +59,13 @@ void main() {
         localAiVerificationMarkerMatches(
           expected: marker,
           actual: changedTime,
+        ),
+        isFalse,
+      );
+      expect(
+        localAiVerificationMarkerMatches(
+          expected: marker,
+          actual: changedHash,
         ),
         isFalse,
       );
