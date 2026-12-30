@@ -12,9 +12,13 @@ mkdir -p "$OUT"
 
 "${ADB[@]}" get-state >/dev/null
 {
+  manufacturer=$("${ADB[@]}" shell getprop ro.product.manufacturer)
+  model=$("${ADB[@]}" shell getprop ro.product.model)
+  android=$("${ADB[@]}" shell getprop ro.build.version.release)
+  api=$("${ADB[@]}" shell getprop ro.build.version.sdk)
   echo "captured_at=$(date --iso-8601=seconds 2>/dev/null || date)"
-  echo "device=$("${ADB[@]}" shell getprop ro.product.manufacturer) $(" ${ADB[@]}" shell getprop ro.product.model)"
-  echo "android=$("${ADB[@]}" shell getprop ro.build.version.release) api=$("${ADB[@]}" shell getprop ro.build.version.sdk)"
+  echo "device=$manufacturer $model"
+  echo "android=$android api=$api"
   echo
   echo "=== CPU ==="
   "${ADB[@]}" shell cat /proc/cpuinfo
