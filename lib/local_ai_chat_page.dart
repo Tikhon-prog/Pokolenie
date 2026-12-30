@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import 'local_ai_attachment.dart';
 import 'local_ai_chat_store.dart';
 import 'local_ai_commands.dart';
+import 'local_ai_timing.dart';
 
 typedef _LocalAiActionHandler = Future<String> Function(
   String action,
@@ -154,8 +155,9 @@ class LocalAiChatPage extends StatefulWidget {
 }
 
 class _LocalAiChatPageState extends State<LocalAiChatPage> {
-  // Keep the chat repository alive across page closes. The package owns a
-  // persistent native inference isolate and loads the GGUF model there once.
+  // Keep the repository and native inference isolate alive across page closes.
+  // llm_llamacpp 0.7.0 reloads and frees the GGUF model per inference request;
+  // caching this repository alone does not cache the loaded weights.
   static LlamaCppChatRepository? _sharedChatRepository;
   static String? _sharedModelPath;
   static Future<void>? _sharedLoadFuture;
@@ -436,6 +438,11 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
   }
 
   Future<void> _findExistingModel() async {
+    final checkWatch = Stopwatch()..start();
+    var headerMs = 0;
+    var markerMs = 0;
+    var hashMs = 0;
+    var result = 'missing_or_invalid';
     if (mounted) setState(() => _checkingModel = true);
     try {
       final file = await _modelFile();
@@ -444,29 +451,35 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
         return;
       }
 
+      final headerWatch = Stopwatch()..start();
       final handle = await file.open();
       late final List<int> header;
       try {
         header = await handle.read(4);
       } finally {
         await handle.close();
+        headerMs = headerWatch.elapsedMilliseconds;
       }
 
       if (String.fromCharCodes(header) != 'GGUF') {
         throw const FormatException('Файл не имеет формата GGUF.');
       }
 
+      final markerWatch = Stopwatch()..start();
       final stat = await file.stat();
       final marker = File('${file.path}.verified');
       final expectedMarker =
           '$_modelSha256:${stat.size}:${stat.modified.microsecondsSinceEpoch}';
       final markerIsValid = await marker.exists() &&
           (await marker.readAsString()).trim() == expectedMarker;
+      markerMs = markerWatch.elapsedMilliseconds;
 
       // Hash the large model on first use and whenever its size or modification
       // time changes. Normal app launches then avoid reading 491 MB again.
       if (!markerIsValid) {
+        final hashWatch = Stopwatch()..start();
         final digest = await crypto.sha256.bind(file.openRead()).first;
+        hashMs = hashWatch.elapsedMilliseconds;
         if (digest.toString() != _modelSha256) {
           throw const FormatException(
             'Контрольная сумма сохранённой модели не совпадает.',
@@ -476,6 +489,7 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
       }
 
       if (mounted) setState(() => _modelPath = file.path);
+      result = markerIsValid ? 'verified_marker' : 'verified_sha256';
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -483,6 +497,11 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
         });
       }
     } finally {
+      debugPrint(
+        '[Поколение AI] ai_timing event=model_check result=$result '
+        'header_ms=$headerMs marker_ms=$markerMs hash_ms=$hashMs '
+        'total_ms=${checkWatch.elapsedMilliseconds}',
+      );
       if (mounted) setState(() => _checkingModel = false);
     }
   }
@@ -706,7 +725,8 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
     }
   }
 
-  Future<void> _ensureLoaded() async {
+  Future<void> _ensureLoaded({LocalAiTiming? timing}) async {
+    final ensureWatch = Stopwatch()..start();
     final modelPath = _modelPath;
     if (modelPath == null) {
       throw StateError('Сначала скачай модель. Это делается один раз.');
@@ -714,19 +734,22 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
 
     if (_sharedChatRepository != null && _sharedModelPath == modelPath) {
       _chatRepository = _sharedChatRepository;
+      timing?.addDuration('repository_reuse', ensureWatch.elapsed);
       return;
     }
 
     final activeLoad = _sharedLoadFuture;
     if (activeLoad != null) {
+      final waitWatch = Stopwatch()..start();
       await activeLoad;
+      timing?.addDuration('shared_load_wait', waitWatch.elapsed);
       if (_sharedChatRepository != null && _sharedModelPath == modelPath) {
         _chatRepository = _sharedChatRepository;
         return;
       }
     }
 
-    final load = _loadSharedModel(modelPath);
+    final load = _loadSharedModel(modelPath, timing: timing);
     _sharedLoadFuture = load;
     if (mounted) setState(() => _loadingModel = true);
     try {
@@ -792,8 +815,13 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
     }
   }
 
-  static Future<void> _loadSharedModel(String modelPath) async {
+  static Future<void> _loadSharedModel(
+    String modelPath, {
+    LocalAiTiming? timing,
+  }) async {
+    final preloadWatch = Stopwatch()..start();
     await _preloadLinuxLibraries();
+    timing?.addDuration('linux_library_preload', preloadWatch.elapsed);
     final oldChat = _sharedChatRepository;
     _sharedChatRepository = null;
     _sharedModelPath = null;
@@ -803,14 +831,15 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
     // dependency's persistent inference isolate. Do not load another model in
     // the UI isolate: that would duplicate ~491 MB and initialize llama.cpp
     // twice in the same process.
+    final factoryWatch = Stopwatch()..start();
     final chat = LlamaCppChatRepository.withModelPath(
       modelPath,
       contextSize: 4096,
-      // Пакет должен вмещать весь запрос. Если запрос больше пакета,
-      // llama.cpp аварийно закрывает приложение.
+      // Не уменьшать без benchmark: длинные tool prompt могут превысить n_batch.
       batchSize: 4096,
       nGpuLayers: 0,
     );
+    timing?.addDuration('repository_factory', factoryWatch.elapsed);
     _sharedChatRepository = chat;
     _sharedModelPath = modelPath;
   }
@@ -1316,9 +1345,10 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
     }
 
     final answerLine = AiChatLine(false, '');
+    final timing = LocalAiTiming('inference');
     setState(() => _lines.add(answerLine));
     try {
-      await _ensureLoaded();
+      await _ensureLoaded(timing: timing);
 
       var schoolContext = '';
       if (file == null && localAiQueryNeedsSchoolContext(text)) {
@@ -1359,6 +1389,9 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
       final nativeProblem = await _nativeEngineProblem();
       if (nativeProblem != null) throw StateError(nativeProblem);
       var gotChunk = false;
+      final inferenceWatch = Stopwatch()..start();
+      int? firstTokenMs;
+      int generatedTokens = 0;
       // Первый запуск на процессоре бывает долгим; если ответа нет совсем,
       // объясняем, что проверить, вместо бесконечного «думаю».
       final watchdog = Timer(const Duration(seconds: 60), () {
@@ -1384,6 +1417,12 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
         }
         final message = chunk.message;
         final part = message?.content ?? '';
+        if (part.isNotEmpty && firstTokenMs == null) {
+          firstTokenMs = inferenceWatch.elapsedMilliseconds;
+        }
+        if (chunk.done && chunk.evalCount != null) {
+          generatedTokens = chunk.evalCount!;
+        }
         if (part.isNotEmpty && mounted) {
           answerLine.text += part;
           setState(() {});
@@ -1393,6 +1432,18 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
       } finally {
         watchdog.cancel();
       }
+      timing
+        ..addDuration('inference_to_completion', inferenceWatch.elapsed)
+        ..addValue('first_token_ms', firstTokenMs)
+        ..addValue('generated_tokens', generatedTokens);
+      if (firstTokenMs != null && inferenceWatch.elapsedMilliseconds > firstTokenMs) {
+        final generationMs = inferenceWatch.elapsedMilliseconds - firstTokenMs;
+        timing.addValue(
+          'tokens_per_sec',
+          (generatedTokens * 1000 / generationMs).toStringAsFixed(2),
+        );
+      }
+      timing.finish();
       if (answerLine.text.trim().isEmpty) {
         answerLine.text = 'Модель не вернула ответ. Попробуй сформулировать вопрос короче.';
       }
@@ -1404,6 +1455,9 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
       await _saveChat();
       await _openPending();
     } catch (error) {
+      timing
+        ..addValue('result', 'error')
+        ..finish();
       debugPrint('[Поколение AI] Ошибка локальной модели: $error');
       await _writeLog('Ошибка локальной модели: $error');
       final runLogPath = await _logPath();
