@@ -14,6 +14,8 @@ class LocalAiTiming {
   final int id;
   final String event;
   final Stopwatch _watch;
+  Duration get elapsed => _watch.elapsed;
+
   final Map<String, Object> _values = <String, Object>{};
   bool _finished = false;
 

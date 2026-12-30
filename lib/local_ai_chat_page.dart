@@ -1292,6 +1292,7 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
     var text = _input.text.trim();
     if (text.isEmpty && file != null) text = 'Перескажи файл';
     if (text.isEmpty || _busy) return;
+    final timing = LocalAiTiming('chat_request');
     final shown = file == null ? text : '$text\n📎 ${file.name}';
     _input.clear();
     setState(() {
@@ -1359,7 +1360,6 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
     }
 
     final answerLine = AiChatLine(false, '');
-    final timing = LocalAiTiming('inference');
     setState(() => _lines.add(answerLine));
     try {
       await _ensureLoaded(timing: timing);
@@ -1405,6 +1405,7 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
       var gotChunk = false;
       final inferenceWatch = Stopwatch()..start();
       int? firstTokenMs;
+      int? firstTokenStreamMs;
       int generatedTokens = 0;
       // Первый запуск на процессоре бывает долгим; если ответа нет совсем,
       // объясняем, что проверить, вместо бесконечного «думаю».
@@ -1431,8 +1432,9 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
           }
           final message = chunk.message;
           final part = message?.content ?? '';
-          if (part.isNotEmpty && firstTokenMs == null) {
-            firstTokenMs = inferenceWatch.elapsedMilliseconds;
+          if (part.isNotEmpty && firstTokenStreamMs == null) {
+            firstTokenStreamMs = inferenceWatch.elapsedMilliseconds;
+            firstTokenMs = timing.elapsed.inMilliseconds;
           }
           if (chunk.done && chunk.evalCount != null) {
             generatedTokens = chunk.evalCount!;
@@ -1449,9 +1451,12 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
       timing
         ..addDuration('inference_to_completion', inferenceWatch.elapsed)
         ..addValue('first_token_ms', firstTokenMs)
+        ..addValue('stream_first_token_ms', firstTokenStreamMs)
         ..addValue('generated_tokens', generatedTokens);
-      if (firstTokenMs != null && inferenceWatch.elapsedMilliseconds > firstTokenMs) {
-        final generationMs = inferenceWatch.elapsedMilliseconds - firstTokenMs;
+      if (firstTokenStreamMs != null &&
+          inferenceWatch.elapsedMilliseconds > firstTokenStreamMs) {
+        final generationMs =
+            inferenceWatch.elapsedMilliseconds - firstTokenStreamMs;
         timing.addValue(
           'tokens_per_sec',
           generatedTokens * 1000 / generationMs,
