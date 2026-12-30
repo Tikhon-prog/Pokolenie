@@ -306,13 +306,10 @@ class _LocalAiChatPageState extends State<LocalAiChatPage> {
   @override
   void initState() {
     super.initState();
-    final chatOpenWatch = Stopwatch()..start();
+    final chatOpenTiming = LocalAiTiming('chat_first_frame');
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      debugPrint(
-        '[Поколение AI] ai_timing event=chat_first_frame '
-        'total_ms=${chatOpenWatch.elapsedMilliseconds}',
-      );
+      chatOpenTiming.finish();
     });
     _catalogLoadFuture = _loadSchoolCatalog();
     _chatLoadFuture = _restoreLastChat();

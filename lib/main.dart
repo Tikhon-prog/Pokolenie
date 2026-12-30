@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'local_ai_chat_page.dart';
+import 'local_ai_timing.dart';
 import 'local_ai_chat_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -64,7 +65,7 @@ Future<void> _seedOnlineSettings() async {
 }
 
 Future<void> main() async {
-  final appStartupWatch = Stopwatch()..start();
+  final appStartupTiming = LocalAiTiming('app_first_frame');
   WidgetsFlutterBinding.ensureInitialized();
   if (defaultTargetPlatform == TargetPlatform.android ||
       defaultTargetPlatform == TargetPlatform.iOS) {
@@ -78,10 +79,7 @@ Future<void> main() async {
   try { await LocalNotificationService().initialize(); } catch (error) { debugPrint('main: ${error.runtimeType}'); }
   runApp(const PokolenieApp());
   WidgetsBinding.instance.addPostFrameCallback((_) {
-    debugPrint(
-      '[Поколение AI] ai_timing event=app_first_frame '
-      'total_ms=${appStartupWatch.elapsedMilliseconds}',
-    );
+    appStartupTiming.finish();
   });
   // Re-register FCM token/listeners in the background after a prior SSO login.
   unawaited(SchoolAccountService().restoreSession());
